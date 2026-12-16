@@ -49,3 +49,19 @@ Always read and follow the project documentation in [`docs/`](./docs/) before im
 - **Tests First:** Always run existing tests to establish a baseline before making modifications.
 - **Verification:** Before concluding your work or creating a PR, run the linter (`uv run ruff check`) and the full test suite (`uv run python -m pytest`, etc.).
 
+## Agent skills
+
+### Issue tracker
+
+Track specs and issues in local Markdown under `docs/agents/tasks/<feature>/`.
+Use this path in place of `.scratch/<feature>/` in skill instructions.
+See [Issue tracker](docs/agents/issue-tracker.md).
+
+### Triage labels
+
+Use the five default [triage labels](docs/agents/triage-labels.md) in each issue’s `Status:` line.
+
+### Domain docs
+
+Working Capital Risk Scoring uses a single glossary and one set of architecture
+decision records. See [Domain docs](docs/agents/domain.md).
