@@ -78,11 +78,12 @@ htmlcov/
 logs/
 *.log
 
+# data
+data
+
 # Sensitive credentials
 *.pem
 *.key
 *.cert
-.env.local
-.env.production
+.env
 .env.creds
-.env.blanco.dev
