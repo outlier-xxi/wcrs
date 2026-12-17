@@ -59,59 +59,46 @@ System: Working Capital Risk Scoring
 
 ## Data. Modeling
 
-
-- application_id,
-- company_name,
-- tax_id,
-- sector,
-- region,
-- incorporation_date,
-- annual_ebitda,
-- source_system,
-
-Model features: >> data_mart
-- annual_revenue,
-- employees,
-- requested_amount,
-
-Important features: >> data_mart
-- notes
-
 ### Tables
 
 - companies: mutable
-    - id                : bigint
-    - tax_id            : uniq, notnull
-    - created_at        : timestamptz UTC TZ
-    - modified_at       : timestamptz UTC TZ
-    - name              : notnull
-    - incorporation_date: timestamptz UTC TZ
-    - region_id         : fk
-    - sector_id         : fk
+    - columns
+        - id                : bigint
+        - tax_id            : uniq, notnull
+        - created_at        : timestamptz UTC TZ
+        - modified_at       : timestamptz UTC TZ
+        - name              : notnull
+        - incorporation_date: timestamptz UTC TZ
+        - region_id         : fk
+        - sector_id         : fk
 - company_details: append-only
-    - id            : bigint
-    - company_id    : fk
-    - created_at    : timestamptz UTC TZ
-    - effective_at  : timestamptz UTC TZ
-    - employees     : integer not null >0
-    - annual_revenue: numeric(18,2)
-    - annual_ebitda : numeric(18,2)
-    - currency      : CHAR(3) ISO 4217
-    - source        : seed_data, internal, application
+    - columns
+        - id            : bigint
+        - company_id    : fk
+        - created_at    : timestamptz UTC TZ
+        - effective_at  : timestamptz UTC TZ
+        - employees     : integer not null >0
+        - annual_revenue: numeric(18,2)
+            - Can be negative, we will check in API
+        - annual_ebitda : numeric(18,2)
+            - Can be negative, we will check in API
+        - currency      : CHAR(3) ISO 4217
+        - source        : seed_data, internal, application
 - regions: 
-    - id                : bigint
-    - name              : uniq notnull
-    - ine_community_code: char(2) uniq notnull, INE community code (CODAUTO)
+    - columns
+        - id                : bigint
+        - name              : uniq notnull
+        - ine_community_code: char(2) uniq notnull, INE community code (CODAUTO)
 - sectors
-    - id       : bigint
-    - name     : uniq notnull
-    - cnae_code: uniq, notnull, INE CNAE code
+    - columns
+        - id       : bigint
+        - name     : uniq notnull
+        - cnae_code: uniq, notnull, INE CNAE code
 - applications: append-only
     - columns
         - id                         : bigint
         - uuid                       : uuidv7 not null uniq, on server
         - external_application_id    : varchar, "RAW-XXXX-XXX"
-        - company_id                 : fk
         - company_details_id         : fk
         - created_at                 : timestamptz UTC TZ
         - idempotency_key            : uuidv7 notnull, on client
@@ -124,6 +111,8 @@ Important features: >> data_mart
     - constraints
         - uniq (source_system, external_application_id)
         - uniq (source_system, idempotency_key)
+    - notes
+        - We'll support applications only via API
 - scoring_results: Append only
     - columns
         - id: bigint
@@ -154,9 +143,10 @@ Important features: >> data_mart
     - code_version            : text not null, git commit sha
     - params                  : jsonb not null
     - artifact_uri            : text nullable, 
-    - artifact_hash           : bytea sha-256 of params
+    - artifact_hash           : bytea sha-256 of params or external artifact 
     - artifact_format         : text
-    - training_dataset_version: notnull
+    - training_dataset_version: not null
+        - For seed data we'll assign version 
     - created_at              : timestamptz UTC time
 - model_deployments: append-only
     - id: bigint
