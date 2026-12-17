@@ -6,6 +6,7 @@ import json
 import os
 from collections import Counter
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import uuid4, uuid7
 
@@ -13,13 +14,10 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
+from migrations.seed_data import read_rows
+from migrations.seed_data.companies import seed_companies
 from src.common.settings import Settings
-from src.dataset.generate_seed_data import (
-    DATASET_DIR,
-    EFFECTIVE_AT,
-    read_dataset,
-    seed_companies,
-)
+from src.dataset.generate_seed_data import DATASET_DIR
 from src.db.deployments import active_deployment
 from src.db.models import (
     Application,
@@ -60,7 +58,7 @@ async def verify_seed(db: AsyncConnection) -> None:
 
     codes = await db.scalars(sa.select(Sector.nace_code).join_from(Company, Sector))
     assert Counter(codes) == {"C": 37, "F": 25, "G": 28, "K": 25, "N": 24}
-    rows = read_dataset()
+    rows = read_rows("company_details", 139)
     snapshots = (
         await db.execute(
             sa.select(Company.tax_id, CompanyDetails.__table__).join_from(
@@ -70,17 +68,18 @@ async def verify_seed(db: AsyncConnection) -> None:
     ).mappings()
     by_tax_id = {s["tax_id"]: s for s in snapshots}
     for row in rows:
-        snapshot = by_tax_id[row.tax_id]
-        assert snapshot["employees"] == row.employees
-        assert snapshot["annual_revenue"] == row.annual_revenue
-        assert snapshot["annual_ebitda"] == row.annual_ebitda
+        snapshot = by_tax_id[row["tax_id"]]
+        assert snapshot["employees"] == row["employees"]
+        assert snapshot["annual_revenue"] == Decimal(row["annual_revenue"])
+        ebitda = row["annual_ebitda"]
+        assert snapshot["annual_ebitda"] == (Decimal(ebitda) if ebitda else None)
         assert snapshot["currency"] == "EUR"
-        assert snapshot["effective_at"] == EFFECTIVE_AT
+        assert snapshot["effective_at"] == datetime(2025, 12, 31, tzinfo=UTC)
         assert snapshot["source"] == "seed_data"
 
-    changed = Company.tax_id == rows[0].tax_id
+    changed = Company.tax_id == rows[0]["tax_id"]
     await db.execute(sa.update(Company).where(changed).values(name="New name"))
-    assert await seed_companies(db, rows) == (0, 0)
+    assert await seed_companies(db) == (0, 0)
     assert await db.scalar(sa.select(Company.name).where(changed)) == "New name"
 
 
@@ -93,8 +92,17 @@ async def verify_model(db: AsyncConnection) -> None:
     params = json.dumps(version.params, sort_keys=True, separators=(",", ":"))
     assert version.artifact_hash == hashlib.sha256(params.encode()).digest()
     model = HeuristicRiskModel(HeuristicParams.model_validate(version.params))
-    for line in (DATASET_DIR / "dataset.jsonl").read_bytes().splitlines():
-        row = json.loads(line, parse_float=Decimal)
+    examples = [
+        {"annual_revenue": 400000, "employees": 10, "requested_amount": amount}
+        for amount in (80000, 80001)
+    ]
+    dataset = DATASET_DIR / "dataset.jsonl"
+    if dataset.is_file():
+        examples.extend(
+            json.loads(line, parse_float=Decimal)
+            for line in dataset.read_bytes().splitlines()
+        )
+    for row in examples:
         features = ModelInput.model_validate(
             {key: row[key] for key in ModelInput.model_fields}
         )

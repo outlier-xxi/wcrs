@@ -2,8 +2,8 @@
 
 from alembic import op
 
+from migrations.seed_data.companies import seed_companies
 from src.common.log import logger
-from src.dataset.generate_seed_data import read_dataset, seed_companies
 
 revision = "0004"
 down_revision = "0003"
@@ -11,7 +11,7 @@ down_revision = "0003"
 
 def upgrade() -> None:
     """Load company data in Alembic's existing transaction."""
-    companies, snapshots = op.run_async(seed_companies, read_dataset())
+    companies, snapshots = op.run_async(seed_companies)
     logger.info(
         "seed_complete", version="0.0.1", companies=companies, snapshots=snapshots
     )

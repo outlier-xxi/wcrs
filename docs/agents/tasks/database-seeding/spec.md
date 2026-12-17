@@ -17,6 +17,11 @@ flowchart LR
 
 ## Initial state
 
+The [generator](../../../../src/dataset/generate_seed_data.py) projects dataset
+`0.0.1` into [JSONL files](../../../../migrations/seed_data/) before the image
+build. The migration image includes the generated rows and requires no dataset
+mount. See [regeneration](../../../build.md#regenerate-the-initial-seeds).
+
 [Revision 0002](../../../../migrations/versions/0002_seed_reference_data.py)
 loads six regions, five sectors, one heuristic, one model version and one
 deployment. The version records training dataset version `0.0.1` and the
@@ -28,9 +33,10 @@ determines which version is live.
 grants table privileges to the application role. Role creation stays in the
 [database initializer](../../../../docker/roles.sql) so the migrator can connect.
 
-[Revision 0004](../../../../migrations/versions/0004_seed_companies.py) uses the
-[loader](../../../../src/dataset/generate_seed_data/) to insert 139 companies
-by Tax ID and 139 EUR snapshots effective at 2025-12-31 00:00 UTC. Missing
+[Revision 0004](../../../../migrations/versions/0004_seed_companies.py) resolves
+INE and NACE codes to database IDs. The [loader](../../../../migrations/seed_data/companies.py)
+inserts 139 companies by Tax ID and 139 EUR snapshots effective at
+2025-12-31 00:00 UTC. Missing
 incorporation dates and EBITDA stay null. The reporting time is a seed assumption.
 Upgrading an existing database preserves company edits and inserts at most one
 seed snapshot per company and effective time. Applications and scoring results

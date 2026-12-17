@@ -28,9 +28,8 @@ new local environment, generate the file once with the following command.
 The database initializes roles on the first start of its named volume.
 Keep the same credentials when restarting that volume.
 
-Supply the [reference dataset](agents/tasks/reference-dataset/spec.md) under
-`data/dataset/0.0.1/`. To generate it from `data/raw_applications.csv`, run
-`uv run python src/dataset/generate.py`. Neither file set ships in the image.
+The migration image includes the [JSONL seeds](../migrations/seed_data/).
+Compose needs no local dataset or CSV.
 
 ```bash
 docker compose up -d --build
@@ -38,12 +37,26 @@ docker compose wait migrate
 docker compose logs migrate
 ```
 
-The `migrate` job runs Alembic once and exits. Revision `0003` grants table
-privileges to `wcrs_app`. Revision `0004` calls the
-[company loader](../src/dataset/generate_seed_data/) with the dataset mounted
-read-only. A validation failure rolls back the pending migrations together.
-Keep the mount available for Compose. Subsequent starts skip applied revisions.
-See the [expected counts](agents/tasks/database-seeding/spec.md).
+The `migrate` job runs Alembic once and exits. Revision `0002` seeds regions,
+sectors and the initial model. Revision `0003` grants table privileges to
+`wcrs_app`. Revision `0004` loads companies and their financial snapshots.
+Subsequent starts skip applied revisions. See the
+[expected counts](agents/tasks/database-seeding/spec.md).
+
+### Regenerate the initial seeds
+
+Only regeneration needs the [reference dataset](agents/tasks/reference-dataset/spec.md)
+under `data/dataset/0.0.1/`. To recreate it from `data/raw_applications.csv`,
+run `uv run python src/dataset/generate.py` first.
+
+```bash
+uv run python src/dataset/generate_seed_data.py
+```
+
+The [generator](../src/dataset/generate_seed_data.py) validates the version,
+row count and SHA-256 digest, then writes six JSONL files to
+`migrations/seed_data/`. Rebuild the migration image after changing these files.
+Use a new migration to update databases that already applied the initial seeds.
 
 ### Verification and migrations
 

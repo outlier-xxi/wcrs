@@ -26,13 +26,6 @@ services:
       db:
         condition: service_healthy
     command: uv run alembic upgrade head
-    volumes:
-      - type: bind
-        source: ./data/dataset/0.0.1
-        target: /app/data/dataset/0.0.1
-        read_only: true
-        bind:
-          create_host_path: false
 
 volumes:
   pgdata:
