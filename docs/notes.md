@@ -80,38 +80,39 @@ Important features: >> data_mart
 ### Tables
 
 - companies: mutable
-    - id: bigint
-    - tax_id: uniq, notnull
-    - created_at
-    - modified_at
-    - name: notnull
-    - incorporation_date
-    - region_id: fk
-    - sector_id: fk
+    - id                : bigint
+    - tax_id            : uniq, notnull
+    - created_at        : timestamptz UTC TZ
+    - modified_at       : timestamptz UTC TZ
+    - name              : notnull
+    - incorporation_date: timestamptz UTC TZ
+    - region_id         : fk
+    - sector_id         : fk
 - company_details: append-only
-    - id: bigint
-    - company_id: fk
-    - created_at: timestamptz UTC TZ
-    - effective_at: timestamptz UTC TZ
-    - employees: integer not null >0
+    - id            : bigint
+    - company_id    : fk
+    - created_at    : timestamptz UTC TZ
+    - effective_at  : timestamptz UTC TZ
+    - employees     : integer not null >0
     - annual_revenue: numeric(18,2)
-    - annual_ebitda: numeric(18,2)
-    - currency: CHAR(3) ISO 4217
-    - source: seed_data, internal, application
+    - annual_ebitda : numeric(18,2)
+    - currency      : CHAR(3) ISO 4217
+    - source        : seed_data, internal, application
 - regions: 
-    - id: bigint
-    - name: uniq notnull
+    - id                : bigint
+    - name              : uniq notnull
     - ine_community_code: char(2) uniq notnull, INE community code (CODAUTO)
 - sectors
-    - id: bigint
-    - name: uniq notnull
-    - cnae_code - uniq, notnull, INE CNAE code
+    - id       : bigint
+    - name     : uniq notnull
+    - cnae_code: uniq, notnull, INE CNAE code
 - applications: append-only
     - columns
         - id                         : bigint
         - uuid                       : uuidv7 not null uniq, on server
         - external_application_id    : varchar, "RAW-XXXX-XXX"
         - company_id                 : fk
+        - company_details_id         : fk
         - created_at                 : timestamptz UTC TZ
         - idempotency_key            : uuidv7 notnull, on client
         - request_hash               : bytea sha-256 of request
@@ -129,10 +130,10 @@ Important features: >> data_mart
         - uuid: uuidv7 uniq nonnull
         - created_at: timestamptz UTC TZ
         - application_id: fk
-        - model_serving_id: fk
+        - model_deployment_id: fk
         - execution_mode: live, shadow, replay
         - risk_score: double precision nullable
-        - risk_label: varchar, not null
+        - risk_label: varchar, nullable
         - status: success, error
         - error_code
         - error_message
@@ -142,18 +143,24 @@ Important features: >> data_mart
             - Single successful live scoring per application
 - models: append-only
     - id: bigint
-    - family: varchar
-    - version: uuidv7 not null uniq
-    - name
     - created_at: timestamptz UTC time
-- model_details: append-only
+    - name: text
+    - family: text
+- model_versions: append-only
+    - id                      : bigint
+    - model_id                : fk
+    - version                 : uuidv7 not null uniq
+    - implementation          : text not null, python class name
+    - code_version            : text not null, git commit sha
+    - params                  : jsonb not null
+    - artifact_uri            : text nullable, 
+    - artifact_hash           : bytea sha-256 of params
+    - artifact_format         : text
+    - training_dataset_version: notnull
+    - created_at              : timestamptz UTC time
+- model_deployments: append-only
     - id: bigint
-    - model_id
-    - params: jsonb
-    - created_at: timestamptz UTC time
-- model_servings: append-only
-    - id: bigint
-    - model_detail_id
+    - model_version_id
     - deployed_at: timestamptz UTC time
 
 ## scripts 
@@ -183,7 +190,31 @@ Important features: >> data_mart
     - /company
         - full workflow with companies
 
+## Drift monitoring
 
+- VictoriaMetrics
+- Grafana
+- Features:
+    - annual_revenue
+    - employees
+    - requested_amount
+    - revenue_per_employee
+    - requested_to_revenue
+    - metrics
+        - PSI > 0.1 med; >0.25 => high
+        - KS-test (distributions equality)
+        - share of drifted features
+    - Business metrics
+        - low risk / day
+        - low risk / total 
+        - ROI
+        - credit amount / per user
+    - FP, TP, feedback
+        - credit repaid
+    - Grafana dashboard
+        - Infra metrics
+        - Model metrics
+        - Business metrics    
 
 
 ---
