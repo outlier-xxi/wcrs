@@ -96,6 +96,7 @@ Important features: >> data_mart
     - employees
     - annual_revenue
     - annual_ebitda
+    - currency
     - source: seed_data, internal, application
 - regions: 
     - id: bigint
@@ -107,18 +108,18 @@ Important features: >> data_mart
     - cnae_code - INE CNAE code
 - applications: append-only
     - columns
-        - id: bigint
-        - uuid: uuidv7
-        - external_application_id: varchar, "RAW-XXXX-XXX"
-        - company_id
-        - created_at: timestamptz UTC TZ
-        - requested_amount
-        - currency
-        - idempotency_key
-        - request_hash
-        - fast_review_required: bool
+        - id                         : bigint
+        - uuid                       : uuidv7, on server
+        - external_application_id    : varchar, "RAW-XXXX-XXX"
+        - company_id                 : 
+        - created_at                 : timestamptz UTC TZ
+        - idempotency_key            : uuidv7, on client
+        - request_hash               : bytea sha-256 of request
+        - requested_amount           : numeric(18,2)
+        - currency                   : 
+        - fast_review_required       : bool
         - referred_by_partner_channel: bool
-        - source_system: str
+        - source_system              : str
     - constraints
         - uniq (source_system, external_application_id)
         - uniq (source_system, idempotency_key)
@@ -133,15 +134,6 @@ Important features: >> data_mart
     - company_region_id
     - source_system
     - Why: We need to track applications 
-- decisions: append-only
-    - id: bigint
-    - uuid: uuidv7
-    - application_id
-    - created_at: timestamptz UTC TZ
-    - scoring_result_id: notnull
-    - decision: approved, declined, manual_review, postponed
-    - decision_source: auto, manual
-    - notes: text
 - scoring_results: Append only
     - id: bigint
     - uuid: uuidv7
@@ -154,7 +146,7 @@ Important features: >> data_mart
     - status: success, error
     - error_code
     - error_message
-    - business_policy_version: varchar
+    - latency_ms
 - models
     - id: bigint
     - family: varchar
@@ -168,6 +160,19 @@ Important features: >> data_mart
     - id: bigint
     - model_detail_id
     - timestamp: timestamptz UTC time
+
+#### Skipped from implementation
+- decisions: append-only. We won't implement it. It's out of scope. It will be a part of billing system or what ever 
+    - id: bigint
+    - uuid: uuidv7
+    - application_id
+    - created_at: timestamptz UTC TZ
+    - scoring_result_id: notnull
+    - decision: approved, declined, manual_review, postponed
+    - decision_source: auto, manual
+    - decided_by: 
+    - business_policy_version: varchar
+    - notes: text
 
 
 ## scripts 
