@@ -20,7 +20,6 @@ from src.common.settings import Settings
 from src.dataset.generate_seed_data import DATASET_DIR
 from src.db.deployments import active_deployment
 from src.db.models import (
-    Application,
     Base,
     Company,
     CompanyDetails,
@@ -29,6 +28,7 @@ from src.db.models import (
     ModelVersion,
     Region,
     ScoringResult,
+    ScoringSubmission,
     Sector,
 )
 from src.prototype.risk_scoring_prototype import score_row
@@ -48,7 +48,7 @@ async def verify_seed(db: AsyncConnection) -> None:
         (Sector, 5),
         (Company, 139),
         (CompanyDetails, 139),
-        (Application, 0),
+        (ScoringSubmission, 0),
         (ScoringResult, 0),
         (Model, 1),
         (ModelVersion, 1),
@@ -112,7 +112,7 @@ async def verify_model(db: AsyncConnection) -> None:
 
 
 async def verify_privileges(db: AsyncConnection) -> None:
-    """Check all table privileges and try an unauthorized update."""
+    """Check table privileges and try unauthorized changes to history."""
     for table in Base.metadata.tables.values():
         for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"):
             allowed = (
@@ -123,7 +123,7 @@ async def verify_privileges(db: AsyncConnection) -> None:
                     in {
                         "companies",
                         "company_details",
-                        "applications",
+                        "scoring_submissions",
                         "scoring_results",
                     }
                 )
@@ -138,36 +138,123 @@ async def verify_privileges(db: AsyncConnection) -> None:
     with pytest.raises(sa.exc.DBAPIError, match="permission denied"):
         async with db.begin_nested():
             await db.execute(sa.update(CompanyDetails).values(employees=10))
+    for table in (ScoringSubmission.__table__, ScoringResult.__table__):
+        for operation in (
+            sa.update(table).values(created_at=sa.func.now()),
+            sa.delete(table),
+            sa.DDL("TRUNCATE %(table)s").against(table),
+        ):
+            with pytest.raises(sa.exc.DBAPIError, match="permission denied"):
+                async with db.begin_nested():
+                    await db.execute(operation)
 
 
-async def verify_scoring(db: AsyncConnection) -> None:
-    """Exercise UUIDs, retry keys, outcomes and the live success index."""
+async def verify_submission_identity(db: AsyncConnection) -> None:
+    """Scope retry keys to the source and allow fresh assessments."""
     details_id = await db.scalar(sa.select(CompanyDetails.id).limit(1))
-    deployment_id, _ = await active_deployment(db)
-    request = sa.insert(Application).values(
+    request = sa.insert(ScoringSubmission).values(
         company_details_id=details_id,
         source_system="test",
+        external_application_id="42",
         idempotency_key=uuid7(),
         request_hash=bytes(32),
         requested_amount=100,
         currency="EUR",
     )
-    application_id, public_id = (
-        await db.execute(request.returning(Application.id, Application.uuid))
-    ).one()
+    public_id = await db.scalar(request.returning(ScoringSubmission.uuid))
     assert public_id.version == 7
+    for reassessment in (
+        request.values(idempotency_key=uuid7()),
+        request.values(idempotency_key=uuid7(), request_hash=b"a" * 32),
+        request.values(source_system="another-source"),
+    ):
+        assert (
+            await db.scalar(reassessment.returning(ScoringSubmission.uuid)) != public_id
+        )
     for invalid in [
         request,
+        request.values(request_hash=b"b" * 32),
+        request.values(external_application_id="43", request_hash=b"b" * 32),
+        request.values(idempotency_key=uuid7(), external_application_id=None),
+        request.values(idempotency_key=uuid7(), source_system=None),
+        request.values(idempotency_key=None),
         request.values(idempotency_key=uuid7(), uuid=uuid4()),
         request.values(idempotency_key=uuid4()),
+        request.values(idempotency_key=uuid7(), request_hash=bytes(31)),
+        request.values(idempotency_key=uuid7(), request_hash=bytes(33)),
         request.values(idempotency_key=uuid7(), requested_amount=0),
         request.values(idempotency_key=uuid7(), requested_amount=Decimal("NaN")),
+        request.values(idempotency_key=uuid7(), currency="eu1"),
     ]:
         with pytest.raises(sa.exc.IntegrityError):
             async with db.begin_nested():
                 await db.execute(invalid)
+
+
+async def verify_scoring(db: AsyncConnection) -> None:
+    """Keep distinct snapshots and independent outcomes for two submissions."""
+    initial = (
+        (
+            await db.execute(
+                sa.select(CompanyDetails.__table__).order_by(CompanyDetails.id).limit(1)
+            )
+        )
+        .mappings()
+        .one()
+    )
+    revised_id = await db.scalar(
+        sa.insert(CompanyDetails)
+        .values(
+            company_id=initial["company_id"],
+            effective_at=datetime(2026, 1, 1, tzinfo=UTC),
+            employees=initial["employees"],
+            annual_revenue=initial["annual_revenue"] + 1000,
+            currency=initial["currency"],
+            source="internal",
+        )
+        .returning(CompanyDetails.id)
+    )
+    request = (
+        sa.insert(ScoringSubmission)
+        .values(
+            company_details_id=initial["id"],
+            source_system="test",
+            external_application_id="42",
+            idempotency_key=uuid7(),
+            request_hash=bytes(32),
+            requested_amount=100,
+            currency="EUR",
+        )
+        .returning(ScoringSubmission.id)
+    )
+    submission_id = await db.scalar(request)
+    reassessment_id = await db.scalar(
+        request.values(
+            idempotency_key=uuid7(),
+            company_details_id=revised_id,
+            requested_amount=200,
+            request_hash=b"c" * 32,
+        )
+    )
+    snapshots = await db.execute(
+        sa.select(
+            ScoringSubmission.id, CompanyDetails.id, CompanyDetails.annual_revenue
+        )
+        .join_from(ScoringSubmission, CompanyDetails)
+        .where(
+            ScoringSubmission.source_system == "test",
+            ScoringSubmission.external_application_id == "42",
+        )
+        .order_by(ScoringSubmission.id)
+    )
+    assert snapshots.all() == [
+        (submission_id, initial["id"], initial["annual_revenue"]),
+        (reassessment_id, revised_id, initial["annual_revenue"] + 1000),
+    ]
+
+    deployment_id, _ = await active_deployment(db)
     attempt = sa.insert(ScoringResult).values(
-        application_id=application_id,
+        scoring_submission_id=submission_id,
         model_deployment_id=deployment_id,
         latency_ms=0,
         execution_mode="live",
@@ -178,6 +265,9 @@ async def verify_scoring(db: AsyncConnection) -> None:
     assert (await db.scalar(success.returning(ScoringResult.uuid))).version == 7
     for mode in ("shadow", "replay"):
         await db.execute(success.values(execution_mode=mode))
+    await db.execute(
+        success.values(scoring_submission_id=reassessment_id, risk_score=0.25)
+    )
     for invalid in [
         success,
         error.values(error_code=None),
@@ -190,10 +280,33 @@ async def verify_scoring(db: AsyncConnection) -> None:
         with pytest.raises(sa.exc.IntegrityError):
             async with db.begin_nested():
                 await db.execute(invalid)
+    outcomes = await db.execute(
+        sa.select(
+            ScoringResult.scoring_submission_id,
+            ScoringResult.model_deployment_id,
+            ScoringResult.execution_mode,
+            ScoringResult.status,
+            ScoringResult.error_code,
+        ).order_by(ScoringResult.id)
+    )
+    assert outcomes.all() == [
+        (submission_id, deployment_id, "live", "error", "MODEL_TIMEOUT"),
+        (submission_id, deployment_id, "live", "success", None),
+        (submission_id, deployment_id, "shadow", "success", None),
+        (submission_id, deployment_id, "replay", "success", None),
+        (reassessment_id, deployment_id, "live", "success", None),
+    ]
 
 
 @pytest.mark.parametrize(
-    "check", [verify_seed, verify_model, verify_privileges, verify_scoring]
+    "check",
+    [
+        verify_seed,
+        verify_model,
+        verify_privileges,
+        verify_submission_identity,
+        verify_scoring,
+    ],
 )
 def test_database(check: Callable[[AsyncConnection], Awaitable[None]]) -> None:
     """Roll back every test so the seed database stays reusable."""

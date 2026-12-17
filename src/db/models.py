@@ -76,16 +76,16 @@ class CompanyDetails(Base):
     )
 
 
-class Application(Base):
-    """Request for working capital."""
+class ScoringSubmission(Base):
+    """Request to assess an upstream Application."""
 
-    __tablename__ = "applications"
+    __tablename__ = "scoring_submissions"
 
-    id: Mapped[int] = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Application ID.")  # noqa: E501
-    uuid: Mapped[UUID] = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public application UUIDv7.")  # noqa: E501
-    external_application_id: Mapped[str | None] = mapped_column(pg.VARCHAR, comment="Application ID in the source system.")  # noqa: E501
+    id: Mapped[int] = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Scoring submission ID.")  # noqa: E501
+    uuid: Mapped[UUID] = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public submission UUIDv7.")  # noqa: E501
+    external_application_id: Mapped[str] = mapped_column(pg.VARCHAR, comment="Application ID in the source system.")  # noqa: E501
     company_details_id: Mapped[int] = mapped_column(pg.BIGINT, sa.ForeignKey("company_details.id"), comment="Financial snapshot used to score this request.")  # noqa: E501
-    created_at: Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), comment="Application receipt time.")  # noqa: E501
+    created_at: Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), comment="Submission receipt time.")  # noqa: E501
     idempotency_key: Mapped[UUID] = mapped_column(pg.UUID, comment="Client UUIDv7 reused across retries.")  # noqa: E501
     request_hash: Mapped[bytes] = mapped_column(pg.BYTEA, comment="SHA-256 of the request.")  # noqa: E501
     requested_amount: Mapped[Decimal] = mapped_column(pg.NUMERIC(18, 2), comment="Requested working capital.")  # noqa: E501
@@ -96,13 +96,13 @@ class Application(Base):
 
     __table_args__ = (
         sa.CheckConstraint(sa.func.uuid_extract_version(uuid).is_not_distinct_from(7), name="application_uuidv7"),
-        sa.UniqueConstraint(source_system, external_application_id),
+        sa.Index("ix_scoring_submissions_source_application", source_system, external_application_id),
         sa.UniqueConstraint(source_system, idempotency_key),
         sa.CheckConstraint(sa.func.uuid_extract_version(idempotency_key).is_not_distinct_from(7), name="client_uuidv7"),
         sa.CheckConstraint(sa.func.octet_length(request_hash) == 32, name="request_sha256"),
         sa.CheckConstraint(sa.and_(requested_amount > 0, requested_amount != sa.cast("NaN", pg.NUMERIC)), name="positive_request"),
         sa.CheckConstraint(currency.regexp_match("^[A-Z]{3}$"), name="application_currency"),
-        {"comment": "Append-only working capital requests."},
+        {"comment": "Append-only scoring submissions."},
     )
 
 
@@ -154,14 +154,14 @@ class ModelDeployment(Base):
 
 
 class ScoringResult(Base):
-    """One scoring attempt for an application."""
+    """One scoring attempt for a submission."""
 
     __tablename__ = "scoring_results"
 
     id: Mapped[int] = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Scoring attempt ID.")  # noqa: E501
     uuid: Mapped[UUID] = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public result UUIDv7.")  # noqa: E501
     created_at: Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), comment="Time the result was recorded.")  # noqa: E501
-    application_id: Mapped[int] = mapped_column(pg.BIGINT, sa.ForeignKey("applications.id"), comment="Application being scored.")  # noqa: E501
+    scoring_submission_id: Mapped[int] = mapped_column(pg.BIGINT, sa.ForeignKey("scoring_submissions.id"), comment="Submission being scored.")  # noqa: E501
     model_deployment_id: Mapped[int] = mapped_column(pg.BIGINT, sa.ForeignKey("model_deployments.id"), comment="Deployment used for this attempt.")  # noqa: E501
     execution_mode: Mapped[str] = mapped_column(pg.TEXT, comment="Live, shadow or replay execution.")  # noqa: E501
     risk_score: Mapped[float | None] = mapped_column(pg.DOUBLE_PRECISION, comment="Optional numeric risk estimate.")  # noqa: E501
@@ -184,6 +184,6 @@ class ScoringResult(Base):
             ),
             name="scoring_outcome",
         ),
-        sa.Index("uq_live_success", application_id, unique=True, postgresql_where=sa.and_(execution_mode == "live", status == "success")),
+        sa.Index("uq_live_success", scoring_submission_id, unique=True, postgresql_where=sa.and_(execution_mode == "live", status == "success")),
         {"comment": "Append-only scoring attempts and their outcomes."},
     )

@@ -60,8 +60,12 @@ Use a new migration to update databases that already applied the initial seeds.
 
 ### Verification and migrations
 
-Run the PostgreSQL tests only against a fresh, seeded test stack. They use
-the application role, roll back test writes and expect the original seed counts.
+Run the PostgreSQL tests only against a fresh, seeded test stack. Set
+`POSTGRES_PASSWORD`, `MIGRATOR_PASSWORD` and `APP_PASSWORD` in the environment or
+`.env`. When Compose uses a custom `DB_PORT`, use the same value for the tests.
+The tests against the seeded database use the application role and roll back
+their writes. Migration tests create disposable databases with the `postgres`
+role, apply revisions as the migrator, and drop each database after the test.
 
 ```bash
 WCRS_TEST_POSTGRES=1 uv run python -m pytest
