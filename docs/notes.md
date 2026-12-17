@@ -14,7 +14,7 @@ System: Working Capital Risk Scoring
 - Missing values critical for our model:
     - employees: 22 
         - we will drop them for reference dataset
-- Duplicated values - we will drop them from reference dataset
+- Duplicated rows - we will drop them from reference dataset
     - 4 duplicates by application_id
     - 12 `-DUP` duplicates
     - 20 FP for "Duplicate submission?" note
@@ -39,15 +39,16 @@ System: Working Capital Risk Scoring
     - RAW-0042: very large value 50K, also ebitda < revenue, probably a bad data
         - Drop from the dataset
 - annual_revenue
-    - Rows with wrong scale
-        - Wrong scale. Have annual_ebitda. 
-            - We'll multiply by 1k
+    - Wrong scale. Have annual_ebitda. 
+        - We'll multiply by 1k
+        - IDs
             - RAW-0043 (L3) — rev = 3,225.09, ebitda = 283,735.34 → 8.8% margin at ×1,000
             - RAW-0049 (L169) — rev = 2,222.81, ebitda = 307,666.57 → 13.8% margin at ×1,000
             - RAW-0086 (L150) — rev = 4,866.72, ebitda = 243,595.55 → 5.0% margin at ×1,000
             - RAW-0155 (L66) — rev = 1,688.95, ebitda = 97,342.88 → 5.8% margin at ×1,000
-        - Missing annual_ebitda (8 rows — cannot confirm via EBITDA)
-            - We'll drop these rows for the dataset
+    - Wrong scale. Missing annual_ebitda (8 rows — cannot confirm via EBITDA)
+        - We'll drop these rows for the dataset
+        - IDs
             - RAW-0009 (L145) — ebitda = n/a
             - RAW-0013 (L12) — ebitda = null
             - RAW-0075 (L55) — ebitda = n/a
