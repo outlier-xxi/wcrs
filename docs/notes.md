@@ -91,13 +91,14 @@ EDA results:
 - regions: 
     - columns
         - id                : bigint
-        - name              : uniq notnull
-        - ine_community_code: char(2) uniq notnull, INE community code (CODAUTO)
+        - name              : uniq not null
+        - ine_community_code: char(2) uniq not null, INE community code (CODAUTO)
 - sectors
     - columns
         - id       : bigint
-        - name     : uniq notnull
-        - cnae_code: uniq, notnull, INE CNAE code
+        - name     : uniq not null
+        - nace_code: varchar(4) uniq, not null, NACE Rev. 2.1 / CNAE-2025 code
+            - We'll merge some sectors for now and just use NACE w/o Spanish sublevels
 - applications: append-only
     - columns
         - id                         : bigint
@@ -105,7 +106,7 @@ EDA results:
         - external_application_id    : varchar, "RAW-XXXX-XXX"
         - company_details_id         : fk
         - created_at                 : timestamptz UTC TZ
-        - idempotency_key            : uuidv7 notnull, on client
+        - idempotency_key            : uuidv7 not null, on client
         - request_hash               : bytea sha-256 of request
         - requested_amount           : not null numeric(18,2) > 0 
         - currency                   : CHAR(3) ISO 4217
