@@ -81,99 +81,80 @@ Important features: >> data_mart
 
 - companies: mutable
     - id: bigint
-    - tax_id: uniq
+    - tax_id: uniq, notnull
     - created_at
     - modified_at
-    - name
+    - name: notnull
     - incorporation_date
-    - region_id
-    - sector_id
+    - region_id: fk
+    - sector_id: fk
 - company_details: append-only
     - id: bigint
-    - company_id
+    - company_id: fk
     - created_at: timestamptz UTC TZ
     - effective_at: timestamptz UTC TZ
-    - employees
-    - annual_revenue
-    - annual_ebitda
-    - currency
+    - employees: integer not null >0
+    - annual_revenue: numeric(18,2)
+    - annual_ebitda: numeric(18,2)
+    - currency: CHAR(3) ISO 4217
     - source: seed_data, internal, application
 - regions: 
     - id: bigint
-    - name: uniq
-    - ine_community_code: char(2) uniq, INE community code (CODAUTO)
-- sector
+    - name: uniq notnull
+    - ine_community_code: char(2) uniq notnull, INE community code (CODAUTO)
+- sectors
     - id: bigint
-    - name
-    - cnae_code - INE CNAE code
+    - name: uniq notnull
+    - cnae_code - uniq, notnull, INE CNAE code
 - applications: append-only
     - columns
         - id                         : bigint
-        - uuid                       : uuidv7, on server
+        - uuid                       : uuidv7 not null uniq, on server
         - external_application_id    : varchar, "RAW-XXXX-XXX"
-        - company_id                 : 
+        - company_id                 : fk
         - created_at                 : timestamptz UTC TZ
-        - idempotency_key            : uuidv7, on client
+        - idempotency_key            : uuidv7 notnull, on client
         - request_hash               : bytea sha-256 of request
-        - requested_amount           : numeric(18,2)
-        - currency                   : 
+        - requested_amount           : numeric(18,2) > 0
+        - currency                   : CHAR(3) ISO 4217
         - fast_review_required       : bool
         - referred_by_partner_channel: bool
-        - source_system              : str
+        - source_system              : str, notnull
     - constraints
         - uniq (source_system, external_application_id)
         - uniq (source_system, idempotency_key)
-- application_details: append-only
-    - id: bigint
-    - application_id
-    - uuid: uuidv7
-    - application_id
-    - employees
-    - annual_revenue
-    - annual_ebitda
-    - company_region_id
-    - source_system
-    - Why: We need to track applications 
 - scoring_results: Append only
-    - id: bigint
-    - uuid: uuidv7
-    - created_at: timestamptz UTC TZ
-    - application_id
-    - model_serving_id
-    - execution_mode: live, shadow, replay
-    - risk_score: double precision
-    - risk_label: varchar
-    - status: success, error
-    - error_code
-    - error_message
-    - latency_ms
-- models
+    - columns
+        - id: bigint
+        - uuid: uuidv7 uniq nonnull
+        - created_at: timestamptz UTC TZ
+        - application_id: fk
+        - model_serving_id: fk
+        - execution_mode: live, shadow, replay
+        - risk_score: double precision nullable
+        - risk_label: varchar, not null
+        - status: success, error
+        - error_code
+        - error_message
+        - latency_ms: integer nonnegative
+    - constraints
+        - uniq application_id where execution_mode = live and status = success
+            - Single successful live scoring per application
+- models: append-only
     - id: bigint
     - family: varchar
-    - version: uuidv7
+    - version: uuidv7 not null uniq
     - name
-- model_details
+    - created_at: timestamptz UTC time
+- model_details: append-only
     - id: bigint
     - model_id
     - params: jsonb
-- model_servings
+    - created_at: timestamptz UTC time
+- model_servings: append-only
     - id: bigint
     - model_detail_id
-    - timestamp: timestamptz UTC time
-
-#### Skipped from implementation
-- decisions: append-only. We won't implement it. It's out of scope. It will be a part of billing system or what ever 
-    - id: bigint
-    - uuid: uuidv7
-    - application_id
-    - created_at: timestamptz UTC TZ
-    - scoring_result_id: notnull
-    - decision: approved, declined, manual_review, postponed
-    - decision_source: auto, manual
-    - decided_by: 
-    - business_policy_version: varchar
-    - notes: text
-
+    - deployed_at: timestamptz UTC time
 
 ## scripts 
     - seed data creation
