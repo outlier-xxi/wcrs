@@ -1,0 +1,58 @@
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: wcrs
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      MIGRATOR_PASSWORD: ${MIGRATOR_PASSWORD:?Set MIGRATOR_PASSWORD}
+      APP_PASSWORD: ${APP_PASSWORD:?Set APP_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./docker/roles.sql:/docker-entrypoint-initdb.d/roles.sql:ro
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "wcrs"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  migrate:
+    build: .
+    environment:
+      DB_HOST: db
+      DB_USER: wcrs_migrator
+      DB_PASSWORD: ${MIGRATOR_PASSWORD}
+    depends_on:
+      db:
+        condition: service_healthy
+    command: uv run alembic upgrade head
+  grants:
+    image: postgres:18
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      PGPASSWORD: ${MIGRATOR_PASSWORD}
+    volumes:
+      - ./docker/privileges.sql:/privileges.sql:ro
+    command: psql -h db -U wcrs_migrator -d wcrs -v ON_ERROR_STOP=1 -1 -f /privileges.sql
+  seed:
+    build: .
+    environment:
+      DB_HOST: db
+      DB_USER: wcrs_app
+      DB_PASSWORD: ${APP_PASSWORD}
+    depends_on:
+      grants:
+        condition: service_completed_successfully
+    volumes:
+      - type: bind
+        source: ./data/dataset/0.0.1
+        target: /app/data/dataset/0.0.1
+        read_only: true
+        bind:
+          create_host_path: false
+    command: uv run python -m src.dataset.generate_seed_data
+
+volumes:
+  pgdata:
