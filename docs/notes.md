@@ -87,7 +87,7 @@ EDA results:
         - annual_ebitda : numeric(18,2)
             - Can be negative, we will check in scoring
         - currency      : CHAR(3) ISO 4217
-        - source        : seed_data, internal, application
+        - source        : seed_data, internal
 - regions: 
     - columns
         - id                : bigint
@@ -99,11 +99,11 @@ EDA results:
         - name     : uniq not null
         - nace_code: varchar(4) uniq, not null, NACE Rev. 2.1 / CNAE-2025 code
             - We'll merge some sectors for now and just use NACE w/o Spanish sublevels
-- applications: append-only
+- scoring_submissions: append-only
     - columns
         - id                         : bigint
         - uuid                       : uuidv7 not null uniq, on server
-        - external_application_id    : varchar, "RAW-XXXX-XXX"
+        - external_application_id    : varchar not null, "RAW-XXXX"
         - company_details_id         : fk
         - created_at                 : timestamptz UTC TZ
         - idempotency_key            : uuidv7 not null, on client
@@ -114,16 +114,15 @@ EDA results:
         - referred_by_partner_channel: bool not null default false
         - source_system              : str, not null
     - constraints
-        - uniq (source_system, external_application_id)
-        - uniq (source_system, idempotency_key)
+        - UNIQUE (source_system, idempotency_key)
     - notes
-        - We'll support applications only via API
+        - We'll support submissions only via API
 - scoring_results: Append only
     - columns
         - id: bigint
         - uuid: uuidv7 uniq nonnull
         - created_at: timestamptz UTC TZ
-        - application_id: fk not null
+        - scoring_submission_id: fk not null
         - model_deployment_id: fk not null
         - execution_mode: live, shadow, replay
         - risk_score: double precision nullable
@@ -133,8 +132,8 @@ EDA results:
         - error_message: nullable
         - latency_ms: integer nonnegative not null
     - constraints
-        - uniq application_id where execution_mode = live and status = success
-            - Single successful live scoring per application
+        - uniq scoring_submission_id where execution_mode = live and status = success
+            - Single successful live scoring per submission
 - models: append-only
     - id        : bigint
     - created_at: timestamptz UTC time
@@ -164,7 +163,7 @@ EDA results:
 - seed data creation
 
 ## API
-    - /application
+    - /submission
         - fields:
             - tax_id 
             - company_id
@@ -175,7 +174,7 @@ EDA results:
             - error_code: 
             - error_message:
         - workflow
-            - append application
+            - append submission
             - save scoring result
     - /company
         - full workflow with companies
