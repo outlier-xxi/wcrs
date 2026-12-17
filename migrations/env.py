@@ -41,7 +41,7 @@ def migrate(connection: Connection, settings: Settings) -> None:
 async def main() -> None:
     """Run migrations in a single transaction."""
     settings = Settings()
-    engine = create_async_engine(settings.database_url)
+    engine = create_async_engine(settings.database_url, hide_parameters=True)
     try:
         async with engine.begin() as connection:
             await connection.run_sync(migrate, settings)

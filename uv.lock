@@ -823,6 +823,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "sqlalchemy", extra = ["asyncio"] },
+    { name = "sqlalchemy-declarative-extensions" },
     { name = "structlog" },
     { name = "typer" },
 ]
@@ -847,6 +848,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.0,<3" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0,<3" },
+    { name = "sqlalchemy-declarative-extensions", specifier = ">=0.19.0" },
     { name = "structlog", specifier = ">=26.1.0" },
     { name = "typer", specifier = ">=0.29.4" },
 ]
@@ -1526,6 +1528,18 @@ wheels = [
 [package.optional-dependencies]
 asyncio = [
     { name = "greenlet" },
+]
+
+[[package]]
+name = "sqlalchemy-declarative-extensions"
+version = "0.19.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "sqlalchemy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/99/a8/69fda6fc113e738fcabc2a82a40a3fdef144a84ca65260b655fb0a8f2e22/sqlalchemy_declarative_extensions-0.19.0.tar.gz", hash = "sha256:e550b7fc5acca982251c51fa79916294863ad908d3aeb800c0d05050547c70dd", size = 271794, upload-time = "2026-11-05T14:27:04.755Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ae/80/4610464ec87fed04df345aafd09963cd8ada35c15605a2b3de9073b7f4f6/sqlalchemy_declarative_extensions-0.19.0-py3-none-any.whl", hash = "sha256:957c04bf6a8cc2c1d330c85356ea43c6264b181a1ca32fce89907e108d3ef164", size = 113764, upload-time = "2026-11-05T14:27:02.979Z" },
 ]
 
 [[package]]

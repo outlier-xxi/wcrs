@@ -34,14 +34,15 @@ Supply the [reference dataset](agents/tasks/reference-dataset/spec.md) under
 
 ```bash
 docker compose up -d --build
-docker compose wait seed
-docker compose logs seed
+docker compose wait migrate
+docker compose logs migrate
 ```
 
-The migration, grants and seed jobs exit after completion. The
-[seed job](../src/dataset/generate_seed_data/) reads the dataset directory
-read-only and validates its manifest. Repeat with
-`docker compose run --rm --no-deps seed` while the database is running.
+The `migrate` job runs Alembic once and exits. Revision `0003` grants table
+privileges to `wcrs_app`. Revision `0004` calls the
+[company loader](../src/dataset/generate_seed_data/) with the dataset mounted
+read-only. A validation failure rolls back the pending migrations together.
+Keep the mount available for Compose. Subsequent starts skip applied revisions.
 See the [expected counts](agents/tasks/database-seeding/spec.md).
 
 ### Verification and migrations

@@ -7,11 +7,9 @@ from decimal import Decimal
 from pathlib import Path
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import MetaData, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
-
-from src.db.models import Company, CompanyDetails, Region, Sector
 
 VERSION = "0.0.1"
 DATASET_DIR = Path("data/dataset") / VERSION
@@ -71,9 +69,18 @@ async def seed_companies(
     connection: AsyncConnection, rows: list[SeedRow]
 ) -> tuple[int, int]:
     """Insert missing companies and snapshots within the caller's transaction."""
-    regions = dict((await connection.execute(select(Region.name, Region.id))).all())
+    # Resolve the tables as they exist at revision 0004, independent of later models.
+    metadata = MetaData()
+    await connection.run_sync(
+        metadata.reflect, only=["regions", "sectors", "companies", "company_details"]
+    )
+    region = metadata.tables["regions"]
+    sector = metadata.tables["sectors"]
+    company = metadata.tables["companies"]
+    details = metadata.tables["company_details"]
+    regions = dict((await connection.execute(select(region.c.name, region.c.id))).all())
     sectors = dict(
-        (await connection.execute(select(Sector.nace_code, Sector.id))).all()
+        (await connection.execute(select(sector.c.nace_code, sector.c.id))).all()
     )
     companies = [
         {
@@ -86,14 +93,14 @@ async def seed_companies(
         for row in rows
     ]
     new_companies = await connection.scalars(
-        insert(Company)
-        .on_conflict_do_nothing(index_elements=[Company.tax_id])
-        .returning(Company.id),
+        insert(company)
+        .on_conflict_do_nothing(index_elements=[company.c.tax_id])
+        .returning(company.c.id),
         companies,
     )
     # Include existing companies without updating their current registry entries.
-    lookup = select(Company.tax_id, Company.id).where(
-        Company.tax_id.in_([row.tax_id for row in rows])
+    lookup = select(company.c.tax_id, company.c.id).where(
+        company.c.tax_id.in_([row.tax_id for row in rows])
     )
     ids = dict((await connection.execute(lookup)).all())
     snapshots = [
@@ -109,7 +116,7 @@ async def seed_companies(
         for row in rows
     ]
     new_snapshots = await connection.scalars(
-        insert(CompanyDetails).on_conflict_do_nothing().returning(CompanyDetails.id),
+        insert(details).on_conflict_do_nothing().returning(details.c.id),
         snapshots,
     )
     return len(new_companies.all()), len(new_snapshots.all())
