@@ -87,3 +87,4 @@ data
 *.cert
 .env
 .env.creds
+docs/Brief.pdf
