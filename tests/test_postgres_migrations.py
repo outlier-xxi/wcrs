@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from subprocess import CalledProcessError
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import uuid7
 
 import pytest
@@ -19,6 +19,17 @@ pytestmark = pytest.mark.skipif(
     os.environ.get("WCRS_TEST_POSTGRES") != "1",
     reason="Requires PostgreSQL 18 and credentials for the disposable test stack",
 )
+
+
+class HistoryNames(NamedTuple):
+    """Names of the submission table and its reference on scoring results."""
+
+    submission_table: str
+    result_fk: str
+
+
+APPLICATION_NAMES = HistoryNames("applications", "application_id")
+SUBMISSION_NAMES = HistoryNames("scoring_submissions", "scoring_submission_id")
 
 
 @asynccontextmanager
@@ -49,12 +60,11 @@ async def scoring_tables(
 
 async def insert_history(
     db: AsyncConnection,
-    submission_table: str,
-    result_fk: str,
+    names: HistoryNames,
     external_id: str | None,
 ) -> None:
     """Record a scoring submission and its result through the existing schema."""
-    submissions, results = await scoring_tables(db, submission_table)
+    submissions, results = await scoring_tables(db, names.submission_table)
     details_id = await db.scalar(sa.select(sa.func.min(CompanyDetails.id)))
     deployment_id = await db.scalar(sa.select(sa.func.min(ModelDeployment.id)))
     submission_id = await db.scalar(
@@ -75,7 +85,7 @@ async def insert_history(
     await db.execute(
         results.insert().values(
             {
-                result_fk: submission_id,
+                names.result_fk: submission_id,
                 "model_deployment_id": deployment_id,
                 "created_at": datetime(2026, 1, 3, tzinfo=UTC),
                 "latency_ms": 12,
@@ -89,10 +99,10 @@ async def insert_history(
 
 
 async def read_history(
-    db: AsyncConnection, submission_table: str, result_fk: str
+    db: AsyncConnection, names: HistoryNames
 ) -> list[dict[str, Any]]:
     """Read persisted values and follow their snapshot and deployment links."""
-    submissions, results = await scoring_tables(db, submission_table)
+    submissions, results = await scoring_tables(db, names.submission_table)
     details = submissions.metadata.tables["company_details"]
     deployments = results.metadata.tables["model_deployments"]
     query = (
@@ -110,7 +120,7 @@ async def read_history(
     for row in (await db.execute(query.order_by(results.c.id))).mappings():
         submission = {column.name: row[column] for column in submissions.columns}
         attempt = {column.name: row[column] for column in results.columns}
-        attempt["submission"] = attempt.pop(result_fk)
+        attempt["submission"] = attempt.pop(names.result_fk)
         history.append(
             {
                 "submission": submission,
@@ -124,20 +134,18 @@ async def read_history(
 
 
 async def record_history(
-    url: sa.URL, table: str, result_fk: str, external_id: str | None
+    url: sa.URL, names: HistoryNames, external_id: str | None
 ) -> list[dict[str, Any]]:
     """Commit a historical row and return its joined values."""
     async with transaction(url) as db:
-        await insert_history(db, table, result_fk, external_id)
-        return await read_history(db, table, result_fk)
+        await insert_history(db, names, external_id)
+        return await read_history(db, names)
 
 
-async def fetch_history(
-    url: sa.URL, table: str, result_fk: str
-) -> list[dict[str, Any]]:
+async def fetch_history(url: sa.URL, names: HistoryNames) -> list[dict[str, Any]]:
     """Read history using a new application-role connection."""
     async with transaction(url) as db:
-        return await read_history(db, table, result_fk)
+        return await read_history(db, names)
 
 
 def test_populated_upgrade_and_downgrade_preserve_scoring_history(
@@ -147,23 +155,20 @@ def test_populated_upgrade_and_downgrade_preserve_scoring_history(
     """Preserve both records and their joined history across revision changes."""
     url = postgres_database_url
     run_postgres_migration("upgrade", "0004")
-    original = asyncio.run(record_history(url, "applications", "application_id", "42"))
+    original = asyncio.run(record_history(url, APPLICATION_NAMES, "42"))
 
     run_postgres_migration("upgrade", "head")
-    assert (
-        asyncio.run(fetch_history(url, "scoring_submissions", "scoring_submission_id"))
-        == original
-    )
+    assert asyncio.run(fetch_history(url, SUBMISSION_NAMES)) == original
 
     run_postgres_migration("downgrade", "0004")
-    assert asyncio.run(fetch_history(url, "applications", "application_id")) == original
+    assert asyncio.run(fetch_history(url, APPLICATION_NAMES)) == original
 
     async def verify_old_identity() -> None:
         async with transaction(url) as db:
             with pytest.raises(sa.exc.IntegrityError):
                 async with db.begin_nested():
-                    await insert_history(db, "applications", "application_id", "42")
-            await insert_history(db, "applications", "application_id", None)
+                    await insert_history(db, APPLICATION_NAMES, "42")
+            await insert_history(db, APPLICATION_NAMES, None)
 
     asyncio.run(verify_old_identity())
 
@@ -175,13 +180,13 @@ def test_upgrade_refuses_missing_external_application_ids(
     """Keep the original schema and history so an operator can supply IDs."""
     url = postgres_database_url
     run_postgres_migration("upgrade", "0004")
-    original = asyncio.run(record_history(url, "applications", "application_id", None))
+    original = asyncio.run(record_history(url, APPLICATION_NAMES, None))
 
     with pytest.raises(CalledProcessError) as failure:
         run_postgres_migration("upgrade", "head")
 
     assert "supply genuine upstream IDs" in failure.value.stderr
-    assert asyncio.run(fetch_history(url, "applications", "application_id")) == original
+    assert asyncio.run(fetch_history(url, APPLICATION_NAMES)) == original
 
 
 def test_downgrade_refuses_repeated_upstream_application(
@@ -190,10 +195,8 @@ def test_downgrade_refuses_repeated_upstream_application(
 ) -> None:
     """Keep both submissions and scoring results when downgrade cannot represent them."""
     url = isolated_postgres_database
-    table = "scoring_submissions"
-    result_fk = "scoring_submission_id"
-    asyncio.run(record_history(url, table, result_fk, "42"))
-    original = asyncio.run(record_history(url, table, result_fk, "42"))
+    asyncio.run(record_history(url, SUBMISSION_NAMES, "42"))
+    original = asyncio.run(record_history(url, SUBMISSION_NAMES, "42"))
 
     with pytest.raises(CalledProcessError) as failure:
         run_postgres_migration("downgrade", "0004")
@@ -201,4 +204,4 @@ def test_downgrade_refuses_repeated_upstream_application(
     assert (
         "multiple submissions for the same upstream Application" in failure.value.stderr
     )
-    assert asyncio.run(fetch_history(url, table, result_fk)) == original
+    assert asyncio.run(fetch_history(url, SUBMISSION_NAMES)) == original

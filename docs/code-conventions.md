@@ -11,6 +11,9 @@
 - Use SQLAlchemy models with comments for the table and for each column. Be concise. These comments have to be present in related alembic migrations if the model is used in alembic migrations.
 - Use single line definitions for SQLAlchemy models. Place `# noqa: E501` at the end of line to skip line breaking by linter.
 - Prefer SQLAlchemy Core over SQLAlchemy ORM for SQL operations. Don't use raw SQL.
+  PostgreSQL integration tests may use `sa.DDL` for DDL without a built-in
+  SQLAlchemy construct, such as database creation, removal and table truncation.
+  Use fixed or test-generated identifiers in these statements.
 - For PostgreSQL SQLAlchemy models use postgresql types.
 - Use alembic for database migrations.
 

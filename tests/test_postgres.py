@@ -34,6 +34,7 @@ from src.db.models import (
 from src.prototype.risk_scoring_prototype import score_row
 from src.scoring.contracts import HeuristicParams, ModelInput
 from src.scoring.heuristic import HeuristicRiskModel
+from tests.postgres_helpers import submission_insert
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("WCRS_TEST_POSTGRES") != "1",
@@ -151,15 +152,12 @@ async def verify_privileges(db: AsyncConnection) -> None:
 
 async def verify_submission_identity(db: AsyncConnection) -> None:
     """Scope retry keys to the source and allow fresh assessments."""
-    details_id = await db.scalar(sa.select(CompanyDetails.id).limit(1))
-    request = sa.insert(ScoringSubmission).values(
+    details_id = (await db.scalars(sa.select(CompanyDetails.id).limit(1))).one()
+    request = submission_insert(
         company_details_id=details_id,
         source_system="test",
         external_application_id="42",
         idempotency_key=uuid7(),
-        request_hash=bytes(32),
-        requested_amount=100,
-        currency="EUR",
     )
     public_id = await db.scalar(request.returning(ScoringSubmission.uuid))
     assert public_id.version == 7
@@ -214,19 +212,13 @@ async def verify_scoring(db: AsyncConnection) -> None:
         )
         .returning(CompanyDetails.id)
     )
-    request = (
-        sa.insert(ScoringSubmission)
-        .values(
-            company_details_id=initial["id"],
-            source_system="test",
-            external_application_id="42",
-            idempotency_key=uuid7(),
-            request_hash=bytes(32),
-            requested_amount=100,
-            currency="EUR",
-        )
-        .returning(ScoringSubmission.id)
-    )
+    source_system, external_application_id = "test", "42"
+    request = submission_insert(
+        company_details_id=initial["id"],
+        source_system=source_system,
+        external_application_id=external_application_id,
+        idempotency_key=uuid7(),
+    ).returning(ScoringSubmission.id)
     submission_id = await db.scalar(request)
     reassessment_id = await db.scalar(
         request.values(
@@ -242,8 +234,8 @@ async def verify_scoring(db: AsyncConnection) -> None:
         )
         .join_from(ScoringSubmission, CompanyDetails)
         .where(
-            ScoringSubmission.source_system == "test",
-            ScoringSubmission.external_application_id == "42",
+            ScoringSubmission.source_system == source_system,
+            ScoringSubmission.external_application_id == external_application_id,
         )
         .order_by(ScoringSubmission.id)
     )

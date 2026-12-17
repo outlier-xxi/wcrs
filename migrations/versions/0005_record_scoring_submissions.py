@@ -18,7 +18,11 @@ APPLICATIONS = sa.table(
 
 
 def upgrade() -> None:
-    """Rename scoring history and allow multiple submissions per Application."""
+    """Rename scoring history and allow multiple submissions per Application.
+
+    Raises:
+        RuntimeError: An existing Application has no external ID.
+    """
     # Rename first to block concurrent writes while checking existing rows.
     op.rename_table("applications", "scoring_submissions")
     missing_id = sa.select(1).where(SUBMISSIONS.c.external_application_id.is_(None))
@@ -46,7 +50,12 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Restore the previous Application schema."""
+    """Restore the previous Application schema.
+
+    Raises:
+        RuntimeError: Multiple submissions share an external Application ID
+            within one source system.
+    """
     # Keep the table locked until the check and restored uniqueness are in place.
     op.rename_table("scoring_submissions", "applications")
     repeated_application = (

@@ -74,10 +74,20 @@ def postgres_database_url(
 def run_postgres_migration(
     postgres_database_url: sa.URL, postgres_test_settings: PostgresTestSettings
 ) -> Callable[[str, str], None]:
-    """Run an Alembic operation against the disposable database as migrator."""
+    """Provide an Alembic runner for the disposable database.
+
+    Returns:
+        A callable `migrate(action, revision)` that runs an Alembic action such
+        as upgrade or downgrade to the requested revision as the migrator.
+    """
     url = postgres_database_url
 
     def migrate(action: str, revision: str) -> None:
+        """Run the Alembic command and attach its error output on failure.
+
+        Raises:
+            subprocess.CalledProcessError: Alembic exited unsuccessfully.
+        """
         try:
             subprocess.run(
                 [sys.executable, "-m", "alembic", action, revision],

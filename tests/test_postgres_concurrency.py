@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_en
 
 from src.db.deployments import active_deployment
 from src.db.models import CompanyDetails, ScoringResult, ScoringSubmission
+from tests.postgres_helpers import submission_insert
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("WCRS_TEST_POSTGRES") != "1",
@@ -27,7 +28,11 @@ async def insert_sqlstate(db: AsyncConnection, statement: sa.Insert) -> str | No
 
 
 async def commit_one_insert(engine: AsyncEngine, statement: sa.Insert) -> UUID:
-    """Commit one overlapping insert and verify the other violates uniqueness."""
+    """Commit one overlapping insert and verify the other violates uniqueness.
+
+    Returns:
+        The public UUID of the committed row.
+    """
     first_uuid, second_uuid = uuid7(), uuid7()
     async with (
         engine.connect() as first,
@@ -83,14 +88,11 @@ def test_concurrent_retries_and_live_scoring(
 
             source_system, external_application_id = "test", "42"
             key = uuid7()
-            retry = sa.insert(ScoringSubmission).values(
+            retry = submission_insert(
                 company_details_id=details_id,
                 source_system=source_system,
                 external_application_id=external_application_id,
                 idempotency_key=key,
-                request_hash=bytes(32),
-                requested_amount=100,
-                currency="EUR",
             )
             submission_uuid = await commit_one_insert(engine, retry)
 
