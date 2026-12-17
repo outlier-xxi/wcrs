@@ -42,10 +42,10 @@ System: Working Capital Risk Scoring
     - Wrong scale. Have annual_ebitda. 
         - We'll multiply by 1k
         - IDs
-            - RAW-0043 (L3) — rev = 3,225.09, ebitda = 283,735.34 → 8.8% margin at ×1,000
+            - RAW-0043 (L3)   — rev = 3,225.09, ebitda = 283,735.34 → 8.8% margin at ×1,000
             - RAW-0049 (L169) — rev = 2,222.81, ebitda = 307,666.57 → 13.8% margin at ×1,000
             - RAW-0086 (L150) — rev = 4,866.72, ebitda = 243,595.55 → 5.0% margin at ×1,000
-            - RAW-0155 (L66) — rev = 1,688.95, ebitda = 97,342.88 → 5.8% margin at ×1,000
+            - RAW-0155 (L66)  — rev = 1,688.95, ebitda = 97,342.88 → 5.8% margin at ×1,000
     - Wrong scale. Missing annual_ebitda (8 rows — cannot confirm via EBITDA)
         - We'll drop these rows for the dataset
         - IDs
@@ -57,6 +57,9 @@ System: Working Capital Risk Scoring
             - RAW-0087 (L75) — ebitda = ""
             - RAW-0127 (L136) — ebitda = n/a
             - RAW-0146 (L79) — ebitda = n/a
+
+EDA results:
+    - After cleaning we don't have data that prototype scores as high_risk, only low_risk.
 
 ## Data. Modeling
 
@@ -155,17 +158,12 @@ System: Working Capital Risk Scoring
     - deployed_at: timestamptz UTC time
 
 ## scripts 
-    - seed data creation
-    - dataset creation
-    - ingestion
-    - company
-        - company_name, 
-        - tax_id, 
-        - incorporation_date
-        - Referred by partner channel
-        - For what: Reply only for known companies
+
+- dataset creation
+- seed data creation
+
 ## API
-    - /apply endpoint will 
+    - /application
         - fields:
             - tax_id 
             - company_id
