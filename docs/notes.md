@@ -37,7 +37,7 @@ System: Working Capital Risk Scoring
     - Zero values
     - Missing values
     - RAW-0042: very large value 50K, also ebitda < revenue, probably a bad data
-        - Drop for the dataset
+        - Drop from the dataset
 - annual_revenue
     - Rows with wrong scale
         - Wrong scale. Have annual_ebitda. 
@@ -79,56 +79,86 @@ Important features: >> data_mart
 
 ### Tables
 
-- companies
+- companies: mutable
     - id: bigint
     - tax_id: uniq
+    - created_at
+    - modified_at
     - name
     - incorporation_date
     - region_id
     - sector_id
-- company_details
+- company_details: append-only
     - id: bigint
-    - timestamp
+    - company_id
+    - created_at: timestamptz UTC TZ
+    - effective_at: timestamptz UTC TZ
     - employees
-    - average_revenue
-    - average_ebitda
-- regions
+    - annual_revenue
+    - annual_ebitda
+    - source: seed_data, internal, application
+- regions: 
     - id: bigint
     - name: uniq
-    - ine_community_code: char(2) uniq
+    - ine_community_code: char(2) uniq, INE community code (CODAUTO)
 - sector
     - id: bigint
     - name
-    - cnae_code
-- applications
+    - cnae_code - INE CNAE code
+- applications: append-only
+    - columns
+        - id: bigint
+        - uuid: uuidv7
+        - external_application_id: varchar, "RAW-XXXX-XXX"
+        - company_id
+        - created_at: timestamptz UTC TZ
+        - requested_amount
+        - currency
+        - idempotency_key
+        - request_hash
+        - fast_review_required: bool
+        - referred_by_partner_channel: bool
+        - source_system: str
+    - constraints
+        - uniq (source_system, external_application_id)
+        - uniq (source_system, idempotency_key)
+- application_details: append-only
     - id: bigint
-    - uuid: uuidv7
-    - company_id
-    - timestamp
-    - requested_amount
-    - fast_review_required: bool
-    - referred_by_partner_channel: bool
-    - source_system: str
-- application_details
-    - id: bigint
+    - application_id
     - uuid: uuidv7
     - application_id
     - employees
-    - average_revenue
-    - average_ebitda
+    - annual_revenue
+    - annual_ebitda
     - company_region_id
     - source_system
-- scoring_results
+    - Why: We need to track applications 
+- decisions: append-only
     - id: bigint
     - uuid: uuidv7
     - application_id
-    - score
-    - error
-    - error_message
+    - created_at: timestamptz UTC TZ
+    - scoring_result_id: notnull
+    - decision: approved, declined, manual_review, postponed
+    - decision_source: auto, manual
+    - notes: text
+- scoring_results: Append only
+    - id: bigint
+    - uuid: uuidv7
+    - created_at: timestamptz UTC TZ
+    - application_id
     - model_serving_id
+    - execution_mode: live, shadow, replay
+    - risk_score: double precision
+    - risk_label: varchar
+    - status: success, error
+    - error_code
+    - error_message
+    - business_policy_version: varchar
 - models
     - id: bigint
-    - version    
+    - family: varchar
+    - version: uuidv7
     - name
 - model_details
     - id: bigint
@@ -137,7 +167,7 @@ Important features: >> data_mart
 - model_servings
     - id: bigint
     - model_detail_id
-    - timestamp 
+    - timestamp: timestamptz UTC time
 
 
 ## scripts 
@@ -157,8 +187,10 @@ Important features: >> data_mart
             - company_id
             - requested_amount
         - result:
-            - score
-            - error
+            - risk_label: high_risk, low_risk
+            - risk_score: null, float
+            - error_code: 
+            - error_message:
         - workflow
             - append application
             - save scoring result
