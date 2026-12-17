@@ -68,7 +68,7 @@ System: Working Capital Risk Scoring
         - created_at        : timestamptz UTC TZ
         - modified_at       : timestamptz UTC TZ
         - name              : notnull
-        - incorporation_date: timestamptz UTC TZ
+        - incorporation_date: date
         - region_id         : fk
         - sector_id         : fk
 - company_details: append-only
@@ -79,9 +79,9 @@ System: Working Capital Risk Scoring
         - effective_at  : timestamptz UTC TZ
         - employees     : integer not null >0
         - annual_revenue: numeric(18,2)
-            - Can be negative, we will check in API
+            - Can be negative, we will check in scoring
         - annual_ebitda : numeric(18,2)
-            - Can be negative, we will check in API
+            - Can be negative, we will check in scoring
         - currency      : CHAR(3) ISO 4217
         - source        : seed_data, internal, application
 - regions: 
@@ -103,11 +103,11 @@ System: Working Capital Risk Scoring
         - created_at                 : timestamptz UTC TZ
         - idempotency_key            : uuidv7 notnull, on client
         - request_hash               : bytea sha-256 of request
-        - requested_amount           : numeric(18,2) > 0
+        - requested_amount           : not null numeric(18,2) > 0 
         - currency                   : CHAR(3) ISO 4217
-        - fast_review_required       : bool
-        - referred_by_partner_channel: bool
-        - source_system              : str, notnull
+        - fast_review_required       : bool not null default false
+        - referred_by_partner_channel: bool not null default false
+        - source_system              : str, not null
     - constraints
         - uniq (source_system, external_application_id)
         - uniq (source_system, idempotency_key)
@@ -118,23 +118,23 @@ System: Working Capital Risk Scoring
         - id: bigint
         - uuid: uuidv7 uniq nonnull
         - created_at: timestamptz UTC TZ
-        - application_id: fk
-        - model_deployment_id: fk
+        - application_id: fk not null
+        - model_deployment_id: fk not null
         - execution_mode: live, shadow, replay
         - risk_score: double precision nullable
         - risk_label: varchar, nullable
-        - status: success, error
-        - error_code
-        - error_message
-        - latency_ms: integer nonnegative
+        - status: not null, values: success, error
+        - error_code: not null
+        - error_message: nullable
+        - latency_ms: integer nonnegative not null
     - constraints
         - uniq application_id where execution_mode = live and status = success
             - Single successful live scoring per application
 - models: append-only
-    - id: bigint
+    - id        : bigint
     - created_at: timestamptz UTC time
-    - name: text
-    - family: text
+    - name      : text not null
+    - family    : text not null
 - model_versions: append-only
     - id                      : bigint
     - model_id                : fk
