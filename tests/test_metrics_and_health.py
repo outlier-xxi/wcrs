@@ -878,3 +878,228 @@ async def test_live_scoring_replays_errors_buckets_and_bounded_labels(
                     assert label_val not in sensitive_values
         for sensitive in sensitive_values:
             assert sensitive not in scrape_text
+
+
+@pytest.mark.skipif(
+    os.environ.get("WCRS_TEST_POSTGRES") != "1",
+    reason="Requires a PostgreSQL 18 test database",
+)
+@pytest.mark.anyio
+async def test_concurrent_race_replays_increment_idempotency_replays_metric(
+    isolated_postgres_database: sa.URL,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Increment wcrs_idempotency_replays_total when concurrent races return the committed winner."""
+    from src.api.deployments import resolve_active_deployment
+    from src.api.scoring_submissions import (
+        CreateScoringSubmissionRequest,
+        compute_request_hash,
+    )
+    from src.db.models import Company, CompanyDetails, ScoringSubmission
+
+    settings = _isolated_settings(isolated_postgres_database)
+    replica_a = create_app(settings)
+    replica_b = create_app(settings)
+
+    async with (
+        replica_a.router.lifespan_context(replica_a),
+        replica_b.router.lifespan_context(replica_b),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=replica_a),
+            base_url="http://replica-a",
+        ) as client_a,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=replica_b),
+            base_url="http://replica-b",
+        ) as client_b,
+    ):
+        company_id = (
+            await client_a.post(
+                "/api/v1/business/companies",
+                json={
+                    "tax_id": "B99001122",
+                    "name": "Race Metrics SL",
+                    "ine_community_code": "13",
+                    "nace_code": "K",
+                },
+            )
+        ).json()["company_id"]
+        await client_a.post(
+            f"/api/v1/business/companies/{company_id}/details",
+            json={
+                "effective_at": "2025-01-01T00:00:00Z",
+                "employees": 25,
+                "annual_revenue": "1500000.00",
+                "currency": "EUR",
+            },
+        )
+
+        async with replica_a.state.db_engine.connect() as conn:
+            snap_pk = await conn.scalar(
+                sa.select(CompanyDetails.id)
+                .join(Company, CompanyDetails.company_id == Company.id)
+                .where(Company.uuid == UUID(company_id))
+                .limit(1)
+            )
+
+        # 1. Both replicas compute concurrently and race on uq_live_success -> 1 winner + 1 replay.
+        key_uq = str(uuid7())
+        payload_uq = {
+            "source_system": "legacy_crm",
+            "external_application_id": "APP-METRIC-RACE-UQ",
+            "company_id": company_id,
+            "requested_amount": "50000.00",
+            "currency": "EUR",
+        }
+        parsed_uq = CreateScoringSubmissionRequest.model_validate(payload_uq)
+        async with replica_a.state.db_engine.begin() as conn:
+            await conn.execute(
+                sa.insert(ScoringSubmission).values(
+                    external_application_id=parsed_uq.external_application_id,
+                    company_details_id=snap_pk,
+                    idempotency_key=UUID(key_uq),
+                    request_hash=compute_request_hash(parsed_uq),
+                    requested_amount=parsed_uq.requested_amount,
+                    currency=parsed_uq.currency,
+                    fast_review_required=False,
+                    referred_by_partner_channel=False,
+                    source_system=parsed_uq.source_system,
+                )
+            )
+
+        barrier_uq = asyncio.Barrier(2)
+
+        async def _barrier_dep(
+            conn: object, cache: object, **kwargs: object
+        ) -> PinnedDeployment:
+            pinned = await resolve_active_deployment(conn, cache, **kwargs)  # type: ignore[arg-type]
+            await barrier_uq.wait()
+            return pinned
+
+        monkeypatch.setattr(
+            "src.api.scoring_submissions.resolve_active_deployment", _barrier_dep
+        )
+        uq_a, uq_b = await asyncio.gather(
+            client_a.post(
+                "/api/v1/business/scoring-submissions",
+                headers={"Idempotency-Key": key_uq},
+                json=payload_uq,
+            ),
+            client_b.post(
+                "/api/v1/business/scoring-submissions",
+                headers={"Idempotency-Key": key_uq},
+                json=payload_uq,
+            ),
+        )
+        monkeypatch.undo()
+        assert uq_a.status_code == 200
+        assert uq_b.status_code == 200
+
+        replays_after_uq = sum(
+            [
+                _sample_value(
+                    _parse_metrics((await c.get("/metrics")).text),
+                    "wcrs_idempotency_replays_total",
+                    source_system="legacy_crm",
+                )
+                for c in (client_a, client_b)
+            ]
+        )
+        assert replays_after_uq == 1.0
+
+        # 2. One contender succeeds while the other fails and falls back to the winner -> +1 replay.
+        key_mix = str(uuid7())
+        payload_mix = {
+            "source_system": "legacy_crm",
+            "external_application_id": "APP-METRIC-RACE-MIX",
+            "company_id": company_id,
+            "requested_amount": "50000.00",
+            "currency": "EUR",
+        }
+        parsed_mix = CreateScoringSubmissionRequest.model_validate(payload_mix)
+        async with replica_a.state.db_engine.begin() as conn:
+            await conn.execute(
+                sa.insert(ScoringSubmission).values(
+                    external_application_id=parsed_mix.external_application_id,
+                    company_details_id=snap_pk,
+                    idempotency_key=UUID(key_mix),
+                    request_hash=compute_request_hash(parsed_mix),
+                    requested_amount=parsed_mix.requested_amount,
+                    currency=parsed_mix.currency,
+                    fast_review_required=False,
+                    referred_by_partner_channel=False,
+                    source_system=parsed_mix.source_system,
+                )
+            )
+
+        class FailingModel:
+            def predict(self, features: ModelInput) -> ModelOutput:
+                del features
+                raise RuntimeError("transient race error")
+
+        barrier_mix = asyncio.Barrier(2)
+        winner_committed = asyncio.Event()
+        call_counter = 0
+
+        async def _mixed_dep(
+            conn: object, cache: object, **kwargs: object
+        ) -> PinnedDeployment:
+            nonlocal call_counter
+            call_counter += 1
+            idx = call_counter
+            real_pinned = await resolve_active_deployment(conn, cache, **kwargs)  # type: ignore[arg-type]
+            await barrier_mix.wait()
+            if idx == 1:
+                return real_pinned
+            await winner_committed.wait()
+            return PinnedDeployment(
+                deployment_internal_id=real_pinned.deployment_internal_id,
+                deployment_uuid=real_pinned.deployment_uuid,
+                version_uuid=real_pinned.version_uuid,
+                model=FailingModel(),
+            )
+
+        from src.api import scoring_submissions as ss_mod
+
+        orig_persist_success = ss_mod._persist_live_success
+
+        async def _signal_persist_success(
+            *args: object, **kwargs: object
+        ) -> tuple[object, bool]:
+            res = await orig_persist_success(*args, **kwargs)  # type: ignore[arg-type]
+            winner_committed.set()
+            return res
+
+        monkeypatch.setattr(
+            "src.api.scoring_submissions.resolve_active_deployment", _mixed_dep
+        )
+        monkeypatch.setattr(
+            "src.api.scoring_submissions._persist_live_success", _signal_persist_success
+        )
+        mix_a, mix_b = await asyncio.gather(
+            client_a.post(
+                "/api/v1/business/scoring-submissions",
+                headers={"Idempotency-Key": key_mix},
+                json=payload_mix,
+            ),
+            client_b.post(
+                "/api/v1/business/scoring-submissions",
+                headers={"Idempotency-Key": key_mix},
+                json=payload_mix,
+            ),
+        )
+        monkeypatch.undo()
+        assert mix_a.status_code == 200
+        assert mix_b.status_code == 200
+
+        replays_after_mix = sum(
+            [
+                _sample_value(
+                    _parse_metrics((await c.get("/metrics")).text),
+                    "wcrs_idempotency_replays_total",
+                    source_system="legacy_crm",
+                )
+                for c in (client_a, client_b)
+            ]
+        )
+        assert replays_after_mix == 2.0

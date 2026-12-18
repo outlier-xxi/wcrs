@@ -1,8 +1,5 @@
 """Business API schemas, database operations, and routes for companies and reference data."""
 
-import asyncio
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
 from typing import Annotated, Any, Self
 from uuid import UUID
@@ -19,59 +16,14 @@ from pydantic import (
     model_validator,
 )
 from pydantic_core import PydanticCustomError
-from sqlalchemy.exc import DBAPIError, IntegrityError, InterfaceError, OperationalError
-from sqlalchemy.exc import TimeoutError as SATimeoutError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from src.api.db import db_connection, is_unique_violation
 from src.api.errors import ApiError, ErrorCode
-from src.api.schemas import StrictRequestModel
+from src.api.schemas import StrictRequestModel, UtcDatetime
 from src.common.settings import Settings
 from src.db.models import Company, Region, Sector
-
-_TRANSIENT_SQLSTATE_CLASSES = ("08", "53", "57")
-
-
-def _is_transient_db_error(exc: DBAPIError) -> bool:
-    """Return True when a DBAPIError reflects connection, resource, or timeout failure."""
-    sqlstate = getattr(exc.orig, "sqlstate", None)
-    return isinstance(sqlstate, str) and sqlstate.startswith(
-        _TRANSIENT_SQLSTATE_CLASSES
-    )
-
-
-def _is_unique_violation(exc: IntegrityError) -> bool:
-    """Return True when an IntegrityError corresponds to PostgreSQL SQLSTATE 23505."""
-    return getattr(exc.orig, "sqlstate", None) == "23505"
-
-
-@asynccontextmanager
-async def db_connection(
-    engine: AsyncEngine,
-    settings: Settings,
-    *,
-    transactional: bool = False,
-) -> AsyncIterator[AsyncConnection]:
-    """Yield an async connection within the HTTP timeout budget, mapping DB outages to 503."""
-    try:
-        async with asyncio.timeout(settings.http_timeout):
-            if transactional:
-                async with engine.begin() as conn:
-                    yield conn
-            else:
-                async with engine.connect() as conn:
-                    yield conn
-    except (
-        OperationalError,
-        InterfaceError,
-        SATimeoutError,
-        OSError,
-        TimeoutError,
-    ) as exc:
-        raise ApiError(ErrorCode.DATABASE_UNAVAILABLE) from exc
-    except DBAPIError as exc:
-        if _is_transient_db_error(exc):
-            raise ApiError(ErrorCode.DATABASE_UNAVAILABLE) from exc
-        raise
 
 
 def _normalize_tax_id(value: object) -> object:
@@ -109,13 +61,6 @@ def _require_not_future_date(value: date) -> date:
     return value
 
 
-def ensure_utc(value: datetime) -> datetime:
-    """Normalize timestamps to UTC for consistent ISO 8601 serialization."""
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
-
-
 NormalizedTaxId = Annotated[
     str,
     BeforeValidator(_normalize_tax_id),
@@ -136,7 +81,6 @@ PastOrPresentDate = Annotated[
     BeforeValidator(_reject_non_date_input),
     AfterValidator(_require_not_future_date),
 ]
-UtcDatetime = Annotated[datetime, AfterValidator(ensure_utc)]
 
 
 class RegionItem(BaseModel):
@@ -344,7 +288,7 @@ def create_companies_router() -> APIRouter:
             try:
                 created = (await conn.execute(insert_stmt)).one()
             except IntegrityError as exc:
-                if _is_unique_violation(exc):
+                if is_unique_violation(exc):
                     raise ApiError(ErrorCode.COMPANY_ALREADY_EXISTS) from exc
                 raise
 

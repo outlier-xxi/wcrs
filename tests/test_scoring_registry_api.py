@@ -529,3 +529,129 @@ async def test_model_version_registration_and_load_error_cases(
     with pytest.raises(Exception) as digest_exc:
         load_model_version(rewritten_decimal)
     assert digest_exc.value.code is ErrorCode.MODEL_INTEGRITY_CHECK_FAILED
+
+
+@pytest.mark.anyio
+async def test_registry_maps_pool_statement_and_transient_db_errors_to_503(
+    isolated_postgres_database: sa.URL,
+) -> None:
+    """Map pool timeouts, InterfaceError, and transient DBAPIError SQLSTATEs to 503."""
+    from sqlalchemy.exc import DBAPIError, InterfaceError
+
+    app = create_app(
+        _isolated_settings(
+            isolated_postgres_database,
+            db_pool_size=1,
+            db_max_overflow=0,
+            db_pool_timeout=0.05,
+        )
+    )
+
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client,
+    ):
+        seeded_model_id = (await client.get("/api/v1/scoring/models")).json()["items"][0][
+            "model_id"
+        ]
+
+        # 1. Real SQLAlchemy pool TimeoutError while the single pool connection is held.
+        async with app.state.db_engine.connect():
+            for method, url, kwargs in (
+                ("GET", "/api/v1/scoring/models", {}),
+                (
+                    "POST",
+                    "/api/v1/scoring/models",
+                    {"json": {"name": "Pool Timeout Model", "family": "heuristic"}},
+                ),
+                ("GET", f"/api/v1/scoring/models/{seeded_model_id}", {}),
+                (
+                    "POST",
+                    "/api/v1/scoring/model-versions",
+                    {
+                        "json": {
+                            "model_id": seeded_model_id,
+                            "implementation": "heuristic_v1",
+                            "training_dataset_version": "0.0.1",
+                            "params": {
+                                "revenue_per_employee_floor": "40000",
+                                "requested_to_revenue_ceiling": "0.20",
+                            },
+                        }
+                    },
+                ),
+                ("GET", "/api/v1/scoring/model-versions", {}),
+                ("GET", f"/api/v1/scoring/model-versions/{uuid4()}", {}),
+            ):
+                resp = await client.request(method, url, **kwargs)
+                assert resp.status_code == 503
+                assert resp.json()["error_code"] == "DATABASE_UNAVAILABLE"
+                assert resp.json()["retryable"] is True
+
+        # 2. InterfaceError and transient DBAPIError SQLSTATEs (including 57014 statement timeout).
+        class _SqlstateOrig(Exception):
+            def __init__(self, sqlstate: str) -> None:
+                self.sqlstate = sqlstate
+                super().__init__(f"sqlstate={sqlstate}")
+
+        class _FailingEngine:
+            def __init__(self, exc: Exception) -> None:
+                self._exc = exc
+
+            def connect(self) -> object:
+                raise self._exc
+
+            def begin(self) -> object:
+                raise self._exc
+
+        orig_engine = app.state.db_engine
+        try:
+            for transient_exc in (
+                InterfaceError("SELECT 1", {}, Exception("connection closed")),
+                DBAPIError("SELECT 1", {}, _SqlstateOrig("57014")),
+                DBAPIError("SELECT 1", {}, _SqlstateOrig("08006")),
+                DBAPIError("SELECT 1", {}, _SqlstateOrig("53300")),
+            ):
+                app.state.db_engine = _FailingEngine(transient_exc)
+                for method, url, kwargs in (
+                    ("GET", "/api/v1/scoring/models", {}),
+                    (
+                        "POST",
+                        "/api/v1/scoring/models",
+                        {"json": {"name": "Transient DB Model", "family": "heuristic"}},
+                    ),
+                    ("GET", f"/api/v1/scoring/models/{seeded_model_id}", {}),
+                    (
+                        "POST",
+                        "/api/v1/scoring/model-versions",
+                        {
+                            "json": {
+                                "model_id": seeded_model_id,
+                                "implementation": "heuristic_v1",
+                                "training_dataset_version": "0.0.1",
+                                "params": {
+                                    "revenue_per_employee_floor": "40000",
+                                    "requested_to_revenue_ceiling": "0.20",
+                                },
+                            }
+                        },
+                    ),
+                    ("GET", "/api/v1/scoring/model-versions", {}),
+                    ("GET", f"/api/v1/scoring/model-versions/{uuid4()}", {}),
+                ):
+                    resp = await client.request(method, url, **kwargs)
+                    assert resp.status_code == 503
+                    assert resp.json()["error_code"] == "DATABASE_UNAVAILABLE"
+
+            # Non-transient DBAPIError still maps to 500 INTERNAL_ERROR.
+            app.state.db_engine = _FailingEngine(
+                DBAPIError("SELECT 1", {}, _SqlstateOrig("42P01"))
+            )
+            non_transient_resp = await client.get("/api/v1/scoring/models")
+            assert non_transient_resp.status_code == 500
+            assert non_transient_resp.json()["error_code"] == "INTERNAL_ERROR"
+        finally:
+            app.state.db_engine = orig_engine

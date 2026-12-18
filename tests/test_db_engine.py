@@ -71,3 +71,34 @@ def test_engine_connects_as_app_role_and_enforces_timeouts() -> None:
             await engine.dispose()
 
     asyncio.run(run())
+
+
+@pytest.mark.anyio
+async def test_db_connection_rejects_expired_deadline_without_opening_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Raise DATABASE_UNAVAILABLE immediately when the HTTP deadline has already expired."""
+    import time
+
+    from src.api.db import db_connection
+    from src.api.errors import ApiError, ErrorCode
+
+    monkeypatch.setenv("DB_PASSWORD", "super-secret-value")
+    settings = Settings(_env_file=None, http_timeout=5.0)
+
+    class _FailIfOpenedEngine:
+        def connect(self) -> object:
+            raise AssertionError("connect() should not be called after deadline expiry")
+
+        def begin(self) -> object:
+            raise AssertionError("begin() should not be called after deadline expiry")
+
+    with pytest.raises(ApiError) as exc_info:
+        async with db_connection(
+            _FailIfOpenedEngine(),  # type: ignore[arg-type]
+            settings,
+            deadline=time.monotonic() - 0.01,
+        ):
+            pass
+
+    assert exc_info.value.code is ErrorCode.DATABASE_UNAVAILABLE

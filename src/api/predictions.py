@@ -11,7 +11,7 @@ from fastapi import Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from src.api.companies import db_connection
+from src.api.db import db_connection
 from src.api.deployments import resolve_active_deployment
 from src.api.errors import ApiError, ErrorCode
 from src.api.metrics import get_app_metrics
@@ -96,6 +96,7 @@ def execute_risk_model(
     model_deadline = min(scoring_started + model_timeout, http_deadline)
 
     def _elapsed() -> tuple[int, float]:
+        """Compute rounded millisecond latency and raw seconds since scoring started."""
         duration_seconds = max(0.0, time.monotonic() - scoring_started)
         return max(0, round(duration_seconds * 1000)), duration_seconds
 
@@ -166,7 +167,7 @@ async def predict_raw(
         http_deadline = request_started + settings.http_timeout
 
         versions = ModelVersion.__table__
-        async with db_connection(engine, settings) as conn:
+        async with db_connection(engine, settings, deadline=http_deadline) as conn:
             if payload.model_version is None:
                 pinned = await resolve_active_deployment(conn, cache)
                 version_uuid = pinned.version_uuid
@@ -181,11 +182,10 @@ async def predict_raw(
                 ).mappings().one_or_none()
                 if row is None:
                     raise ApiError(ErrorCode.MODEL_VERSION_NOT_FOUND)
-                version_record = ModelVersion(**dict(row))
-                version_uuid = version_record.version
+                version_uuid = row["version"]
                 model = cache.get_or_load(
                     version_uuid,
-                    lambda: load_model_version(version_record),
+                    lambda: load_model_version(row),
                 )
 
         try:

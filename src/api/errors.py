@@ -271,16 +271,13 @@ class ApiError(Exception):
         code: ErrorCode,
         *,
         details: Sequence[ErrorDetail] = (),
-        error_message: str | None = None,
         retryable: bool | None = None,
     ) -> None:
         definition = ERROR_CATALOGUE[code]
         self.definition = definition
         self.code = definition.code
         self.http_status = definition.http_status
-        self.error_message = (
-            error_message if error_message is not None else definition.error_message
-        )
+        self.error_message = definition.error_message
         self.retryable = retryable if retryable is not None else definition.retryable
         self.details: tuple[ErrorDetail, ...] = tuple(details)
         super().__init__(self.error_message)
@@ -416,6 +413,7 @@ def _build_error_response(
 
 
 async def _handle_api_error(request: Request, exc: Exception) -> JSONResponse:
+    """Serialize a domain ApiError into the standardized JSON error payload."""
     assert isinstance(exc, ApiError)
     return _build_error_response(
         request=request,
@@ -428,6 +426,7 @@ async def _handle_api_error(request: Request, exc: Exception) -> JSONResponse:
 
 
 async def _handle_http_exception(request: Request, exc: Exception) -> JSONResponse:
+    """Convert Starlette routing/HTTP exceptions into standardized error JSON."""
     assert isinstance(exc, StarletteHTTPException)
     try:
         http_status = HTTPStatus(exc.status_code)
@@ -587,6 +586,7 @@ async def _handle_validation_error(
     request: Request,
     exc: Exception,
 ) -> JSONResponse:
+    """Translate FastAPI request validation errors into sanitized VALIDATION_ERROR JSON."""
     assert isinstance(exc, RequestValidationError)
     definition = ERROR_CATALOGUE[ErrorCode.VALIDATION_ERROR]
     details = [_translate_validation_error(err) for err in exc.errors()]
@@ -604,6 +604,7 @@ async def _handle_unexpected_error(
     request: Request,
     exc: Exception,
 ) -> JSONResponse:
+    """Log unexpected exceptions and return a sanitized 500 INTERNAL_ERROR response."""
     definition = ERROR_CATALOGUE[ErrorCode.INTERNAL_ERROR]
     logger.error(
         "unexpected_error",

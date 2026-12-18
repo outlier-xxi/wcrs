@@ -39,6 +39,7 @@ def _register_openapi_surface(
 
     @app.get(openapi_path, include_in_schema=False)
     async def openapi_schema() -> JSONResponse:
+        """Serve the cached OpenAPI schema JSON for this API surface."""
         nonlocal cached_schema
         if cached_schema is None:
             cached_schema = get_openapi(
@@ -50,6 +51,7 @@ def _register_openapi_surface(
 
     @app.get(docs_path, include_in_schema=False)
     async def swagger_ui() -> HTMLResponse:
+        """Serve the Swagger UI page bound to this API surface's OpenAPI schema."""
         return get_swagger_ui_html(
             openapi_url=openapi_path,
             title=f"{title} - Swagger UI",
@@ -67,6 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        """Initialize the DB pool, model readiness state, and background recovery loop."""
         engine = create_db_engine(resolved_settings)
         app.state.settings = resolved_settings
         app.state.db_engine = engine

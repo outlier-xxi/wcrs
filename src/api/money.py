@@ -46,10 +46,12 @@ def parse_eur_decimal(value: object, *, positive: bool = False) -> Decimal:
 
 
 def _parse_signed_eur(value: object) -> Decimal:
+    """Parse a signed EUR decimal string for Pydantic field validation."""
     return parse_eur_decimal(value, positive=False)
 
 
 def _parse_positive_eur(value: object) -> Decimal:
+    """Parse a strictly positive EUR decimal string for Pydantic field validation."""
     return parse_eur_decimal(value, positive=True)
 
 

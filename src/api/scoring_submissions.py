@@ -25,8 +25,8 @@ from sqlalchemy.dialects import postgresql as pg
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from src.api.companies import UtcDatetime, db_connection, ensure_utc
-from src.api.company_details import UtcAwareDatetime, resolve_company_details
+from src.api.company_details import resolve_company_details
+from src.api.db import db_connection, is_unique_violation
 from src.api.deployments import PinnedDeployment, resolve_active_deployment
 from src.api.errors import ERROR_CATALOGUE, ApiError, ErrorCode
 from src.api.metrics import get_app_metrics
@@ -46,11 +46,16 @@ from src.api.pagination import (
     validate_date_range,
 )
 from src.api.predictions import (
-    ModelExecutionResult,
     ScoringExecutionError,
     execute_risk_model,
 )
-from src.api.schemas import StrictRequestModel
+from src.api.schemas import (
+    SourceSystem,
+    StrictRequestModel,
+    UtcAwareDatetime,
+    UtcDatetime,
+    ensure_utc,
+)
 from src.common.log import logger
 from src.common.settings import Settings
 from src.db.deployments import get_active_deployment
@@ -65,7 +70,6 @@ from src.db.models import (
 from src.scoring.cache import ModelVersionCache
 from src.scoring.contracts import ModelOutput
 
-SourceSystem = Literal["manual_entry", "legacy_crm", "new_partner_feed"]
 StrictBool = Annotated[bool, Field(strict=True)]
 
 
@@ -149,11 +153,6 @@ class _SnapshotFigures:
 
     employees: int
     annual_revenue: Decimal
-
-
-def _is_unique_violation(exc: IntegrityError) -> bool:
-    """Return True when an IntegrityError corresponds to PostgreSQL SQLSTATE 23505."""
-    return getattr(exc.orig, "sqlstate", None) == "23505"
 
 
 def compute_request_hash(payload: CreateScoringSubmissionRequest) -> bytes:
@@ -242,13 +241,17 @@ async def _ensure_submission_committed(
     payload: CreateScoringSubmissionRequest,
     idempotency_key: UUID,
     request_hash: bytes,
+    *,
+    deadline: float | None = None,
 ) -> _SubmissionIdentity:
     """Resolve an existing submission or commit a new eligible submission (Transaction 1)."""
     lock_key = _application_lock_key(
         payload.source_system, payload.external_application_id
     )
     try:
-        async with db_connection(engine, settings, transactional=True) as conn:
+        async with db_connection(
+            engine, settings, transactional=True, deadline=deadline
+        ) as conn:
             # Resolve idempotent retries before looking up current snapshots or models.
             existing = await _fetch_submission_by_key(
                 conn, payload.source_system, idempotency_key, request_hash
@@ -334,9 +337,9 @@ async def _ensure_submission_committed(
                 )
             ).mappings().one()
     except IntegrityError as exc:
-        if not _is_unique_violation(exc):
+        if not is_unique_violation(exc):
             raise
-        async with db_connection(engine, settings) as conn:
+        async with db_connection(engine, settings, deadline=deadline) as conn:
             committed = await _fetch_submission_by_key(
                 conn, payload.source_system, idempotency_key, request_hash
             )
@@ -443,25 +446,6 @@ async def _check_prior_live_outcome(
     return None
 
 
-def _execute_pinned_model(
-    pinned: PinnedDeployment,
-    snapshot: _SnapshotFigures,
-    submission: _SubmissionIdentity,
-    *,
-    model_timeout: float,
-    http_deadline: float,
-) -> ModelExecutionResult:
-    """Run model execution for a pinned deployment and snapshot."""
-    return execute_risk_model(
-        pinned.model,
-        annual_revenue=snapshot.annual_revenue,
-        employees=snapshot.employees,
-        requested_amount=submission.requested_amount,
-        model_timeout=model_timeout,
-        http_deadline=http_deadline,
-    )
-
-
 async def _persist_live_success(
     engine: AsyncEngine,
     settings: Settings,
@@ -469,10 +453,14 @@ async def _persist_live_success(
     pinned: PinnedDeployment,
     prediction: ModelOutput,
     latency_ms: int,
+    *,
+    deadline: float | None = None,
 ) -> tuple[ScoringSubmissionResponse, bool]:
     """Persist a live success or return the winning committed success on uq_live_success."""
     try:
-        async with db_connection(engine, settings, transactional=True) as conn:
+        async with db_connection(
+            engine, settings, transactional=True, deadline=deadline
+        ) as conn:
             inserted = (
                 await conn.execute(
                     sa.insert(ScoringResult)
@@ -491,9 +479,9 @@ async def _persist_live_success(
                 )
             ).mappings().one()
     except IntegrityError as exc:
-        if not _is_unique_violation(exc):
+        if not is_unique_violation(exc):
             raise
-        async with db_connection(engine, settings) as conn:
+        async with db_connection(engine, settings, deadline=deadline) as conn:
             winner = await _fetch_live_success(conn, submission)
         assert winner is not None
         structlog.contextvars.bind_contextvars(result_id=str(winner.result_id))
@@ -538,10 +526,14 @@ async def _persist_live_failure_and_check_winner(
     pinned: PinnedDeployment,
     error_code: ErrorCode,
     latency_ms: int,
+    *,
+    deadline: float | None = None,
 ) -> ScoringSubmissionResponse | None:
     """Persist a sanitized failed attempt and return any visible committed live success."""
     safe_message = ERROR_CATALOGUE[error_code].error_message
-    async with db_connection(engine, settings, transactional=True) as conn:
+    async with db_connection(
+        engine, settings, transactional=True, deadline=deadline
+    ) as conn:
         inserted = (
             await conn.execute(
                 sa.insert(ScoringResult)
@@ -573,7 +565,7 @@ async def _persist_live_failure_and_check_winner(
         duration_ms=latency_ms,
     )
 
-    async with db_connection(engine, settings) as conn:
+    async with db_connection(engine, settings, deadline=deadline) as conn:
         winner = await _fetch_live_success(conn, submission)
     if winner is not None:
         structlog.contextvars.bind_contextvars(result_id=str(winner.result_id))
@@ -739,11 +731,16 @@ def create_scoring_submissions_router() -> APIRouter:
         http_deadline = request_started + settings.http_timeout
 
         submission = await _ensure_submission_committed(
-            engine, settings, payload, idempotency_key, request_hash
+            engine,
+            settings,
+            payload,
+            idempotency_key,
+            request_hash,
+            deadline=http_deadline,
         )
 
         # Step 2: recheck prior outcomes, then load pinned snapshot and active deployment.
-        async with db_connection(engine, settings) as conn:
+        async with db_connection(engine, settings, deadline=http_deadline) as conn:
             existing = await _check_prior_live_outcome(conn, submission)
             if existing is not None:
                 logger.info(
@@ -773,16 +770,23 @@ def create_scoring_submissions_router() -> APIRouter:
             pinned = await resolve_active_deployment(conn, cache)
 
         try:
-            execution = _execute_pinned_model(
-                pinned,
-                snapshot,
-                submission,
+            execution = execute_risk_model(
+                pinned.model,
+                annual_revenue=snapshot.annual_revenue,
+                employees=snapshot.employees,
+                requested_amount=submission.requested_amount,
                 model_timeout=settings.model_timeout,
                 http_deadline=http_deadline,
             )
         except ScoringExecutionError as exc:
             winner = await _persist_live_failure_and_check_winner(
-                engine, settings, submission, pinned, exc.error_code, exc.latency_ms
+                engine,
+                settings,
+                submission,
+                pinned,
+                exc.error_code,
+                exc.latency_ms,
+                deadline=http_deadline,
             )
             if metrics is not None:
                 metrics.record_scoring_error(
@@ -791,12 +795,22 @@ def create_scoring_submissions_router() -> APIRouter:
                     duration_seconds=exc.duration_seconds,
                 )
             if winner is not None:
+                if metrics is not None:
+                    metrics.record_idempotency_replay(
+                        source_system=submission.source_system
+                    )
                 response.status_code = status.HTTP_200_OK
                 return winner
             raise ApiError(exc.error_code) from None
 
         result_response, committed_here = await _persist_live_success(
-            engine, settings, submission, pinned, execution.output, execution.latency_ms
+            engine,
+            settings,
+            submission,
+            pinned,
+            execution.output,
+            execution.latency_ms,
+            deadline=http_deadline,
         )
         if metrics is not None:
             metrics.record_scoring_success(
@@ -805,6 +819,10 @@ def create_scoring_submissions_router() -> APIRouter:
                 duration_seconds=execution.duration_seconds,
                 committed_here=committed_here,
             )
+            if not committed_here:
+                metrics.record_idempotency_replay(
+                    source_system=submission.source_system
+                )
         if not (submission.created_here and committed_here):
             response.status_code = status.HTTP_200_OK
         return result_response

@@ -4,9 +4,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, status
-from pydantic import AwareDatetime
 
-from src.api.company_details import UtcAwareDatetime
 from src.api.deployments import (
     CreateModelDeploymentRequest,
     ModelDeploymentResponse,
@@ -33,6 +31,7 @@ from src.api.registry import (
     register_model,
     register_model_version,
 )
+from src.api.schemas import SourceSystem, UtcAwareDatetime
 from src.api.scoring_results import (
     ExecutionMode,
     RiskLabel,
@@ -41,7 +40,6 @@ from src.api.scoring_results import (
     get_scoring_result,
     list_scoring_results,
 )
-from src.api.scoring_submissions import SourceSystem
 
 
 def create_scoring_router() -> APIRouter:
@@ -118,8 +116,8 @@ def create_scoring_router() -> APIRouter:
         request: Request,
         pagination: PaginationQuery,
         model_version: Annotated[UUID | None, Query()] = None,
-        deployed_from: Annotated[AwareDatetime | None, Query()] = None,
-        deployed_to: Annotated[AwareDatetime | None, Query()] = None,
+        deployed_from: Annotated[UtcAwareDatetime | None, Query()] = None,
+        deployed_to: Annotated[UtcAwareDatetime | None, Query()] = None,
     ) -> Page[ModelDeploymentResponse]:
         """List model deployments with cursor pagination and optional filters."""
         return await list_model_deployments(

@@ -358,10 +358,13 @@ async def test_list_company_details_validation_and_unavailable_db(
             json.dumps({"effective_at": "2025-01-01T00:00:00", "id": 1}).encode()
         ).decode("ascii"),
         base64.urlsafe_b64encode(
-            json.dumps({"effective_at": "2025-01-01T00:00:00Z", "id": True}).encode()
+            json.dumps({"ts": "2025-01-01T00:00:00", "id": 1}).encode()
         ).decode("ascii"),
         base64.urlsafe_b64encode(
-            json.dumps({"effective_at": "2025-01-01T00:00:00Z", "id": 0}).encode()
+            json.dumps({"ts": "2025-01-01T00:00:00Z", "id": True}).encode()
+        ).decode("ascii"),
+        base64.urlsafe_b64encode(
+            json.dumps({"ts": "2025-01-01T00:00:00Z", "id": 0}).encode()
         ).decode("ascii"),
     ]
 
