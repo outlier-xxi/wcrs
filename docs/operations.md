@@ -111,8 +111,11 @@ VictoriaLogs expressions. Initial thresholds pending production calibration:
 - **Critical**: no ready instance for `1m` (`/health/ready` fails or `up == 0`),
   or no usable active deployment (`absent(wcrs_active_model_info == 1)`).
 - **High**: any failed scoring with `fast_review_required=true`
-  (`service:wcrs-api _msg:scoring_failed fast_review_required:true`), or >1%
-  failed attempts over `5m` with at least `100` attempts.
+  (`service:wcrs-api _msg:scoring_failed fast_review_required:true`), >1%
+  failed attempts over `5m` with at least `100` attempts, or provisioned drift
+  monitor health alerts (`wcrs-monitor-eval-failed`,
+  `wcrs-monitor-stale-or-missing`; see
+  [monitor health alerts](observability.md#monitor-health-alerts)).
 - **Warning**: HTTP p95 latency > `500 ms` over `5m`.
 
 ## AWS deployment mapping

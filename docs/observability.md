@@ -68,3 +68,34 @@ rush-review failures with:
 ```text
 service:wcrs-api _msg:scoring_failed fast_review_required:true
 ```
+
+## Monitor health alerts
+
+Grafana provisions monitor health rules on startup from
+[monitor-health.yaml](../docker/grafana/provisioning/alerting/monitor-health.yaml)
+(`folder: WCRS`, evaluation interval `10s`, `victoriametrics` datasource):
+
+| Rule UID | Severity | Condition | `for` | `noDataState` |
+| --- | --- | --- | --- | --- |
+| `wcrs-monitor-eval-failed` | High | `(1 - max(wcrs_monitor_evaluation_status)) * on() (sum(wcrs_monitor_evaluations_total) > bool 0) * on() (max(up{job="wcrs-monitor"}) == bool 1) > 0` | `1m` | `OK` |
+| `wcrs-monitor-stale-or-missing` | High | `absent(up{job="wcrs-monitor"} == 1) or absent(wcrs_monitor_last_success_timestamp_seconds) or absent(wcrs_monitor_evaluation_interval_seconds) or ((time() - max(wcrs_monitor_last_success_timestamp_seconds)) > bool (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)) > 0` | `1m` | `Alerting` |
+
+- **Freshness limit**: `2 * wcrs_monitor_evaluation_interval_seconds + 30`
+  seconds (`1830 s` / `30.5 min` at the default `MONITOR_INTERVAL_SECONDS=900`),
+  allowing one missed or slow evaluation cycle plus scrape lag before alerting.
+- **Startup allowance**: both rules require a `1m` pending window (`for: 1m`) so
+  cold stack startup (database init, migrations, initial evaluation, and first
+  VictoriaMetrics scrape) clears before firing. `wcrs-monitor-eval-failed` also
+  gates on `wcrs_monitor_evaluations_total > 0` so pre-evaluation metric
+  initialization (`0.0`) never registers as a failure.
+- **Insufficient traffic vs failure**: when a read-only evaluation succeeds with
+  zero or fewer than `MONITOR_MIN_SAMPLES` submissions, `wcrs_monitor_window_ready`
+  stays `0` (`empty` or `collecting`), `wcrs_monitor_evaluation_status` stays `1`,
+  and `wcrs_monitor_last_success_timestamp_seconds` refreshes every interval, so
+  neither monitor health alert fires.
+- **Failure isolation and recovery**: `wcrs-monitor-eval-failed` uses
+  `noDataState: OK` so a stopped monitor container triggers only
+  `wcrs-monitor-stale-or-missing`. Live scoring on `api` remains unaffected in
+  both failure modes, and alerts automatically return to `Normal` once database
+  reads succeed or the `monitor` container restarts and completes a healthy
+  evaluation.
