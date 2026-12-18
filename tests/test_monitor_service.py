@@ -17,6 +17,8 @@ from pydantic import SecretStr
 from src.api.app import create_app
 from src.common.settings import MonitorSettings, Settings
 from src.monitoring.app import create_monitor_app
+from src.monitoring.drift import DriftSnapshot, FeatureDriftMetric
+from src.monitoring.profiles import ProfileError
 from src.monitoring.readiness import (
     DeploymentReadiness,
     ReadinessSnapshot,
@@ -170,8 +172,32 @@ async def test_monitor_scrapes_never_query_db_and_track_state_transitions(
             raise item
         return item
 
+    async def fake_drift(
+        conn: object, *, snapshot: ReadinessSnapshot, profile_store: object
+    ) -> DriftSnapshot:
+        del conn, profile_store
+        ready = [d for d in snapshot.deployments if d.is_ready]
+        if not ready:
+            return DriftSnapshot(readiness=snapshot, feature_metrics=())
+        return DriftSnapshot(
+            readiness=snapshot,
+            feature_metrics=tuple(
+                FeatureDriftMetric(
+                    deployment_id=d.deployment_id,
+                    model_version=d.model_version,
+                    dataset_version="0.0.1",
+                    feature="requested_amount",
+                    psi=0.12,
+                    ks_statistic=0.25,
+                    ks_pvalue=0.04,
+                )
+                for d in ready
+            ),
+        )
+
     monkeypatch.setattr("src.monitoring.app.create_db_engine", lambda _s: DummyEngine())
     monkeypatch.setattr("src.monitoring.app.evaluate_window_readiness", fake_eval)
+    monkeypatch.setattr("src.monitoring.app.evaluate_window_drift", fake_drift)
 
     app = create_monitor_app(
         _monitor_settings(
@@ -242,6 +268,15 @@ async def test_monitor_scrapes_never_query_db_and_track_state_transitions(
         assert _sample_value(m3, "wcrs_monitor_window_state", **labels, state="empty") == 0.0
         assert _sample_value(m3, "wcrs_monitor_window_state", **labels, state="collecting") == 0.0
         assert _sample_value(m3, "wcrs_monitor_window_state", **labels, state="ready") == 1.0
+        drift_labels = {**labels, "dataset_version": "0.0.1", "feature": "requested_amount"}
+        assert _sample_value(m2, "wcrs_monitor_feature_psi", **drift_labels) is None
+        assert _sample_value(m3, "wcrs_monitor_feature_psi", **drift_labels) == pytest.approx(0.12)
+        assert _sample_value(
+            m3, "wcrs_monitor_feature_ks_statistic", **drift_labels
+        ) == pytest.approx(0.25)
+        assert _sample_value(
+            m3, "wcrs_monitor_feature_ks_pvalue", **drift_labels
+        ) == pytest.approx(0.04)
         ready_ts = _sample_value(m3, "wcrs_monitor_last_success_timestamp_seconds")
         assert ready_ts is not None and ready_ts >= first_ts
 
@@ -388,6 +423,22 @@ async def test_monitor_service_postgres_end_to_end_and_api_independence(
                 _sample_value(m_ready, "wcrs_monitor_window_state", **labels, state="ready")
                 == 1.0
             )
+            drift_labels = {
+                **labels,
+                "dataset_version": "0.0.1",
+                "feature": "requested_amount",
+            }
+            assert _sample_value(m_curr, "wcrs_monitor_feature_psi", **drift_labels) is None
+            psi_val = _sample_value(m_ready, "wcrs_monitor_feature_psi", **drift_labels)
+            ks_stat = _sample_value(
+                m_ready, "wcrs_monitor_feature_ks_statistic", **drift_labels
+            )
+            ks_pval = _sample_value(
+                m_ready, "wcrs_monitor_feature_ks_pvalue", **drift_labels
+            )
+            assert psi_val is not None and psi_val >= 0.0
+            assert ks_stat is not None and 0.0 <= ks_stat <= 1.0
+            assert ks_pval is not None and 0.0 <= ks_pval <= 1.0
 
         # Monitor is now stopped -> live scoring API continues serving without error.
         assert (await api_client.get("/health/ready")).status_code == 200
@@ -427,3 +478,79 @@ def test_monitor_entrypoint_configures_single_worker_without_access_logs(
     assert captured["workers"] == 1
     assert captured["factory"] is True
     assert captured["log_access"] is False
+
+
+@pytest.mark.anyio
+async def test_monitor_service_reports_missing_profile_as_evaluation_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: os.PathLike[str],
+) -> None:
+    """Fail evaluation and mark /health/ready 503 when a referenced profile is missing."""
+    from pathlib import Path
+
+    dep_id = uuid7()
+    ver_id = uuid7()
+    now = datetime.now(UTC)
+
+    class DummyConn:
+        async def __aenter__(self) -> Self:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+    class DummyEngine:
+        def connect(self) -> DummyConn:
+            return DummyConn()
+
+        async def dispose(self) -> None:
+            return None
+
+    async def fake_readiness(
+        conn: object, *, window: timedelta, min_samples: int, evaluated_at: object = None
+    ) -> ReadinessSnapshot:
+        del conn, window, min_samples, evaluated_at
+        return ReadinessSnapshot(
+            evaluated_at=now,
+            window_start=now - timedelta(hours=24),
+            min_samples=5,
+            deployments=(
+                DeploymentReadiness(
+                    deployment_id=dep_id,
+                    model_version=ver_id,
+                    observation_count=0,
+                    min_samples=5,
+                    state=ReadinessState.EMPTY,
+                    is_ready=False,
+                    is_active=True,
+                    training_dataset_version="9.9.9",
+                ),
+            ),
+        )
+
+    monkeypatch.setattr("src.monitoring.app.create_db_engine", lambda _s: DummyEngine())
+    monkeypatch.setattr("src.monitoring.app.evaluate_window_readiness", fake_readiness)
+
+    empty_profiles_dir = Path(tmp_path) / "empty_profiles"
+    empty_profiles_dir.mkdir(parents=True, exist_ok=True)
+    app = create_monitor_app(
+        _monitor_settings(
+            monkeypatch,
+            monitor_interval_seconds=60.0,
+            monitor_profiles_dir=empty_profiles_dir,
+        )
+    )
+
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client,
+    ):
+        assert app.state.evaluation_ok is False
+        assert (await client.get("/health/live")).status_code == 200
+        assert (await client.get("/health/ready")).status_code == 503
+        metrics = _parse_metrics((await client.get("/metrics")).text)
+        assert _sample_value(metrics, "wcrs_monitor_evaluation_status") == 0.0
+        assert _sample_value(metrics, "wcrs_monitor_evaluations_total", status="error") == 1.0
+        assert ProfileError.__name__ == "ProfileError"

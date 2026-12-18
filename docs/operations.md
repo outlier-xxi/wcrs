@@ -23,7 +23,10 @@ Configure the process via environment variables or an ignored `.env` file
   `scoring_submissions`, and `scoring_results`. Runs in a separate long-lived
   container (`src.monitoring.app:create_monitor_app`) configured by
   `MONITOR_INTERVAL_SECONDS` (`900` s default), `MONITOR_WINDOW_HOURS` (`24` h
-  default), and `MONITOR_MIN_SAMPLES` (`200` observations default).
+  default), `MONITOR_MIN_SAMPLES` (`200` observations default), and
+  `MONITOR_PROFILES_DIR` (`./profiles` mounted read-only as `/profiles` in
+  Compose). Build new immutable dataset profiles offline with
+  `uv run python -m src.monitoring.profiles --dataset-dir <dir> --output-dir profiles`.
 
 ## Validation rules
 
