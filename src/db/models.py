@@ -20,8 +20,8 @@ class Region(Base):
     __tablename__ = "regions"
     __table_args__ = ({"comment": "Spanish autonomous communities."},)
 
-    id: Mapped[int] = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Region ID.")  # noqa: E501
-    name: Mapped[str] = mapped_column(pg.TEXT, unique=True, comment="Reference dataset region name.")  # noqa: E501
+    id                : Mapped[int] = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Region ID.")  # noqa: E501
+    name              : Mapped[str] = mapped_column(pg.TEXT, unique=True, comment="Reference dataset region name.")  # noqa: E501
     ine_community_code: Mapped[str] = mapped_column(pg.CHAR(2), unique=True, comment="INE CODAUTO community code.")  # noqa: E501
 
 
@@ -31,8 +31,8 @@ class Sector(Base):
     __tablename__ = "sectors"
     __table_args__ = ({"comment": "NACE Rev. 2.1 economic activities."},)
 
-    id: Mapped[int] = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Sector ID.")  # noqa: E501
-    name: Mapped[str] = mapped_column(pg.TEXT, unique=True, comment="Sector name.")  # noqa: E501
+    id       : Mapped[int] = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Sector ID.")  # noqa: E501
+    name     : Mapped[str] = mapped_column(pg.TEXT, unique=True, comment="Sector name.")  # noqa: E501
     nace_code: Mapped[str] = mapped_column(pg.VARCHAR(4), unique=True, comment="NACE Rev. 2.1 code without punctuation.")  # noqa: E501
 
 
@@ -41,15 +41,15 @@ class Company(Base):
 
     __tablename__ = "companies"
 
-    id: Mapped[int] = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Company ID.")  # noqa: E501
-    uuid: Mapped[UUID] = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public company UUIDv7.")  # noqa: E501
-    tax_id: Mapped[str] = mapped_column(pg.TEXT, unique=True, comment="Normalized Spanish NIF or CIF.")  # noqa: E501
-    created_at: Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), comment="Registration time.")  # noqa: E501
-    modified_at: Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), onupdate=sa.func.now(), comment="Latest company update.")  # noqa: E501
-    name: Mapped[str] = mapped_column(pg.TEXT, comment="Company name.")  # noqa: E501
+    id                : Mapped[int]         = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Company ID.")  # noqa: E501
+    uuid              : Mapped[UUID]        = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public company UUIDv7.")  # noqa: E501
+    tax_id            : Mapped[str]         = mapped_column(pg.TEXT, unique=True, comment="Normalized Spanish NIF or CIF.")  # noqa: E501
+    created_at        : Mapped[datetime]    = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), comment="Registration time.")  # noqa: E501
+    modified_at       : Mapped[datetime]    = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), onupdate=sa.func.now(), comment="Latest company update.")  # noqa: E501
+    name              : Mapped[str]         = mapped_column(pg.TEXT, comment="Company name.")  # noqa: E501
     incorporation_date: Mapped[date | None] = mapped_column(pg.DATE, comment="Date of incorporation when known.")  # noqa: E501
-    region_id: Mapped[int] = mapped_column(pg.BIGINT, sa.ForeignKey("regions.id"), comment="Registered region.")  # noqa: E501
-    sector_id: Mapped[int] = mapped_column(pg.BIGINT, sa.ForeignKey("sectors.id"), comment="Assigned sector.")  # noqa: E501
+    region_id         : Mapped[int]         = mapped_column(pg.BIGINT, sa.ForeignKey("regions.id"), comment="Registered region.")  # noqa: E501
+    sector_id         : Mapped[int]         = mapped_column(pg.BIGINT, sa.ForeignKey("sectors.id"), comment="Assigned sector.")  # noqa: E501
 
     __table_args__ = (
         sa.CheckConstraint(sa.func.uuid_extract_version(uuid).is_not_distinct_from(7), name="company_uuidv7"),
@@ -62,16 +62,16 @@ class CompanyDetails(Base):
 
     __tablename__ = "company_details"
 
-    id: Mapped[int] = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Snapshot ID.")  # noqa: E501
-    uuid: Mapped[UUID] = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public snapshot UUIDv7.")  # noqa: E501
-    company_id: Mapped[int] = mapped_column(pg.BIGINT, sa.ForeignKey("companies.id"), comment="Company described by this snapshot.")  # noqa: E501
-    created_at: Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), comment="Snapshot insertion time.")  # noqa: E501
-    effective_at: Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True), comment="Time the reported figures apply to.")  # noqa: E501
-    employees: Mapped[int] = mapped_column(pg.INTEGER, comment="Positive employee count.")  # noqa: E501
-    annual_revenue: Mapped[Decimal] = mapped_column(pg.NUMERIC(18, 2), comment="Reported annual revenue.")  # noqa: E501
-    annual_ebitda: Mapped[Decimal | None] = mapped_column(pg.NUMERIC(18, 2), comment="Reported annual EBITDA when available.")  # noqa: E501
-    currency: Mapped[str] = mapped_column(pg.CHAR(3), comment="ISO 4217 currency of financial figures.")  # noqa: E501
-    source: Mapped[str] = mapped_column(pg.TEXT, comment="Origin of this snapshot.")  # noqa: E501
+    id            : Mapped[int]            = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Snapshot ID.")  # noqa: E501
+    uuid          : Mapped[UUID]           = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public snapshot UUIDv7.")  # noqa: E501
+    company_id    : Mapped[int]            = mapped_column(pg.BIGINT, sa.ForeignKey("companies.id"), comment="Company described by this snapshot.")  # noqa: E501
+    created_at    : Mapped[datetime]       = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), comment="Snapshot insertion time.")  # noqa: E501
+    effective_at  : Mapped[datetime]       = mapped_column(pg.TIMESTAMP(timezone=True), comment="Time the reported figures apply to.")  # noqa: E501
+    employees     : Mapped[int]            = mapped_column(pg.INTEGER, comment="Positive employee count.")  # noqa: E501
+    annual_revenue: Mapped[Decimal]        = mapped_column(pg.NUMERIC(18, 2), comment="Reported annual revenue.")  # noqa: E501
+    annual_ebitda : Mapped[Decimal | None] = mapped_column(pg.NUMERIC(18, 2), comment="Reported annual EBITDA when available.")  # noqa: E501
+    currency      : Mapped[str]            = mapped_column(pg.CHAR(3), comment="ISO 4217 currency of financial figures.")  # noqa: E501
+    source        : Mapped[str]            = mapped_column(pg.TEXT, comment="Origin of this snapshot.")  # noqa: E501
 
     __table_args__ = (
         sa.CheckConstraint(sa.func.uuid_extract_version(uuid).is_not_distinct_from(7), name="snapshot_uuidv7"),
@@ -88,18 +88,18 @@ class ScoringSubmission(Base):
 
     __tablename__ = "scoring_submissions"
 
-    id: Mapped[int] = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Scoring submission ID.")  # noqa: E501
-    uuid: Mapped[UUID] = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public submission UUIDv7.")  # noqa: E501
-    external_application_id: Mapped[str] = mapped_column(pg.VARCHAR, comment="Application ID in the source system.")  # noqa: E501
-    company_details_id: Mapped[int] = mapped_column(pg.BIGINT, sa.ForeignKey("company_details.id"), comment="Financial snapshot used to score this request.")  # noqa: E501
-    created_at: Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), comment="Submission receipt time.")  # noqa: E501
-    idempotency_key: Mapped[UUID] = mapped_column(pg.UUID, comment="Client UUIDv7 reused across retries.")  # noqa: E501
-    request_hash: Mapped[bytes] = mapped_column(pg.BYTEA, comment="SHA-256 of the request.")  # noqa: E501
-    requested_amount: Mapped[Decimal] = mapped_column(pg.NUMERIC(18, 2), comment="Requested working capital.")  # noqa: E501
-    currency: Mapped[str] = mapped_column(pg.CHAR(3), comment="ISO 4217 currency of the request.")  # noqa: E501
-    fast_review_required: Mapped[bool] = mapped_column(pg.BOOLEAN, server_default=sa.false(), comment="Client requested a fast review.")  # noqa: E501
-    referred_by_partner_channel: Mapped[bool] = mapped_column(pg.BOOLEAN, server_default=sa.false(), comment="Application came through a partner.")  # noqa: E501
-    source_system: Mapped[str] = mapped_column(pg.TEXT, comment="Originating system for request identity.")  # noqa: E501
+    id                         : Mapped[int]      = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Scoring submission ID.")  # noqa: E501
+    uuid                       : Mapped[UUID]     = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public submission UUIDv7.")  # noqa: E501
+    external_application_id    : Mapped[str]      = mapped_column(pg.VARCHAR, comment="Application ID in the source system.")  # noqa: E501
+    company_details_id         : Mapped[int]      = mapped_column(pg.BIGINT, sa.ForeignKey("company_details.id"), comment="Financial snapshot used to score this request.")  # noqa: E501
+    created_at                 : Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), comment="Submission receipt time.")  # noqa: E501
+    idempotency_key            : Mapped[UUID]     = mapped_column(pg.UUID, comment="Client UUIDv7 reused across retries.")  # noqa: E501
+    request_hash               : Mapped[bytes]    = mapped_column(pg.BYTEA, comment="SHA-256 of the request.")  # noqa: E501
+    requested_amount           : Mapped[Decimal]  = mapped_column(pg.NUMERIC(18, 2), comment="Requested working capital.")  # noqa: E501
+    currency                   : Mapped[str]      = mapped_column(pg.CHAR(3), comment="ISO 4217 currency of the request.")  # noqa: E501
+    fast_review_required       : Mapped[bool]     = mapped_column(pg.BOOLEAN, server_default=sa.false(), comment="Client requested a fast review.")  # noqa: E501
+    referred_by_partner_channel: Mapped[bool]     = mapped_column(pg.BOOLEAN, server_default=sa.false(), comment="Application came through a partner.")  # noqa: E501
+    source_system              : Mapped[str]      = mapped_column(pg.TEXT, comment="Originating system for request identity.")  # noqa: E501
 
     __table_args__ = (
         sa.CheckConstraint(sa.func.uuid_extract_version(uuid).is_not_distinct_from(7), name="application_uuidv7"),
@@ -118,11 +118,11 @@ class Model(Base):
 
     __tablename__ = "models"
 
-    id: Mapped[int] = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Model ID.")  # noqa: E501
-    uuid: Mapped[UUID] = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public model UUIDv7.")  # noqa: E501
+    id        : Mapped[int]      = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Model ID.")  # noqa: E501
+    uuid      : Mapped[UUID]     = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public model UUIDv7.")  # noqa: E501
     created_at: Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), comment="Model registration time.")  # noqa: E501
-    name: Mapped[str] = mapped_column(pg.TEXT, unique=True, comment="Model name.")  # noqa: E501
-    family: Mapped[str] = mapped_column(pg.TEXT, comment="Model family.")  # noqa: E501
+    name      : Mapped[str]      = mapped_column(pg.TEXT, unique=True, comment="Model name.")  # noqa: E501
+    family    : Mapped[str]      = mapped_column(pg.TEXT, comment="Model family.")  # noqa: E501
 
     __table_args__ = (
         sa.CheckConstraint(sa.func.uuid_extract_version(uuid).is_not_distinct_from(7), name="model_uuidv7"),
@@ -135,17 +135,17 @@ class ModelVersion(Base):
 
     __tablename__ = "model_versions"
 
-    id: Mapped[int] = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Model version ID.")  # noqa: E501
-    model_id: Mapped[int] = mapped_column(pg.BIGINT, sa.ForeignKey("models.id"), comment="Registered model.")  # noqa: E501
-    version: Mapped[UUID] = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public model version UUIDv7.")  # noqa: E501
-    implementation: Mapped[str] = mapped_column(pg.TEXT, comment="Fully qualified Python model class.")  # noqa: E501
-    code_version: Mapped[str] = mapped_column(pg.TEXT, comment="Git commit SHA of the implementation.")  # noqa: E501
-    params: Mapped[dict] = mapped_column(pg.JSONB, comment="Model parameters.")  # noqa: E501
-    artifact_uri: Mapped[str | None] = mapped_column(pg.TEXT, comment="Location of the optional external artifact.")  # noqa: E501
-    artifact_hash: Mapped[bytes] = mapped_column(pg.BYTEA, comment="SHA-256 of the artifact or canonical parameters.")  # noqa: E501
-    artifact_format: Mapped[str] = mapped_column(pg.TEXT, comment="Artifact serialization format.")  # noqa: E501
-    training_dataset_version: Mapped[str] = mapped_column(pg.TEXT, comment="Dataset version recorded for this model.")  # noqa: E501
-    created_at: Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), comment="Version registration time.")  # noqa: E501
+    id                      : Mapped[int]        = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Model version ID.")  # noqa: E501
+    model_id                : Mapped[int]        = mapped_column(pg.BIGINT, sa.ForeignKey("models.id"), comment="Registered model.")  # noqa: E501
+    version                 : Mapped[UUID]       = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public model version UUIDv7.")  # noqa: E501
+    implementation          : Mapped[str]        = mapped_column(pg.TEXT, comment="Fully qualified Python model class.")  # noqa: E501
+    code_version            : Mapped[str]        = mapped_column(pg.TEXT, comment="Git commit SHA of the implementation.")  # noqa: E501
+    params                  : Mapped[dict]       = mapped_column(pg.JSONB, comment="Model parameters.")  # noqa: E501
+    artifact_uri            : Mapped[str | None] = mapped_column(pg.TEXT, comment="Location of the optional external artifact.")  # noqa: E501
+    artifact_hash           : Mapped[bytes]      = mapped_column(pg.BYTEA, comment="SHA-256 of the artifact or canonical parameters.")  # noqa: E501
+    artifact_format         : Mapped[str]        = mapped_column(pg.TEXT, comment="Artifact serialization format.")  # noqa: E501
+    training_dataset_version: Mapped[str]        = mapped_column(pg.TEXT, comment="Dataset version recorded for this model.")  # noqa: E501
+    created_at              : Mapped[datetime]   = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), comment="Version registration time.")  # noqa: E501
 
     __table_args__ = (
         sa.CheckConstraint(sa.func.uuid_extract_version(version).is_not_distinct_from(7), name="version_uuidv7"),
@@ -159,10 +159,10 @@ class ModelDeployment(Base):
 
     __tablename__ = "model_deployments"
 
-    id: Mapped[int] = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Deployment ID.")  # noqa: E501
-    uuid: Mapped[UUID] = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public deployment UUIDv7.")  # noqa: E501
-    model_version_id: Mapped[int] = mapped_column(pg.BIGINT, sa.ForeignKey("model_versions.id"), comment="Activated model version.")  # noqa: E501
-    deployed_at: Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), comment="Activation time.")  # noqa: E501
+    id              : Mapped[int]      = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Deployment ID.")  # noqa: E501
+    uuid            : Mapped[UUID]     = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public deployment UUIDv7.")  # noqa: E501
+    model_version_id: Mapped[int]      = mapped_column(pg.BIGINT, sa.ForeignKey("model_versions.id"), comment="Activated model version.")  # noqa: E501
+    deployed_at     : Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), comment="Activation time.")  # noqa: E501
 
     __table_args__ = (
         sa.CheckConstraint(sa.func.uuid_extract_version(uuid).is_not_distinct_from(7), name="deployment_uuidv7"),
@@ -175,18 +175,18 @@ class ScoringResult(Base):
 
     __tablename__ = "scoring_results"
 
-    id: Mapped[int] = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Scoring attempt ID.")  # noqa: E501
-    uuid: Mapped[UUID] = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public result UUIDv7.")  # noqa: E501
-    created_at: Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), comment="Time the result was recorded.")  # noqa: E501
-    scoring_submission_id: Mapped[int] = mapped_column(pg.BIGINT, sa.ForeignKey("scoring_submissions.id"), comment="Submission being scored.")  # noqa: E501
-    model_deployment_id: Mapped[int] = mapped_column(pg.BIGINT, sa.ForeignKey("model_deployments.id"), comment="Deployment used for this attempt.")  # noqa: E501
-    execution_mode: Mapped[str] = mapped_column(pg.TEXT, comment="Live, shadow or replay execution.")  # noqa: E501
-    risk_score: Mapped[float | None] = mapped_column(pg.DOUBLE_PRECISION, comment="Optional numeric risk estimate.")  # noqa: E501
-    risk_label: Mapped[str | None] = mapped_column(pg.VARCHAR, comment="Risk category on success.")  # noqa: E501
-    status: Mapped[str] = mapped_column(pg.TEXT, comment="Success or error.")  # noqa: E501
-    error_code: Mapped[str | None] = mapped_column(pg.TEXT, comment="Domain error code on failure.")  # noqa: E501
-    error_message: Mapped[str | None] = mapped_column(pg.TEXT, comment="Optional diagnostic on failure.")  # noqa: E501
-    latency_ms: Mapped[int] = mapped_column(pg.INTEGER, comment="Elapsed scoring time in milliseconds.")  # noqa: E501
+    id                   : Mapped[int]          = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Scoring attempt ID.")  # noqa: E501
+    uuid                 : Mapped[UUID]         = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public result UUIDv7.")  # noqa: E501
+    created_at           : Mapped[datetime]     = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), comment="Time the result was recorded.")  # noqa: E501
+    scoring_submission_id: Mapped[int]          = mapped_column(pg.BIGINT, sa.ForeignKey("scoring_submissions.id"), comment="Submission being scored.")  # noqa: E501
+    model_deployment_id  : Mapped[int]          = mapped_column(pg.BIGINT, sa.ForeignKey("model_deployments.id"), comment="Deployment used for this attempt.")  # noqa: E501
+    execution_mode       : Mapped[str]          = mapped_column(pg.TEXT, comment="Live, shadow or replay execution.")  # noqa: E501
+    risk_score           : Mapped[float | None] = mapped_column(pg.DOUBLE_PRECISION, comment="Optional numeric risk estimate.")  # noqa: E501
+    risk_label           : Mapped[str | None]   = mapped_column(pg.VARCHAR, comment="Risk category on success.")  # noqa: E501
+    status               : Mapped[str]          = mapped_column(pg.TEXT, comment="Success or error.")  # noqa: E501
+    error_code           : Mapped[str | None]   = mapped_column(pg.TEXT, comment="Domain error code on failure.")  # noqa: E501
+    error_message        : Mapped[str | None]   = mapped_column(pg.TEXT, comment="Optional diagnostic on failure.")  # noqa: E501
+    latency_ms           : Mapped[int]          = mapped_column(pg.INTEGER, comment="Elapsed scoring time in milliseconds.")  # noqa: E501
 
     __table_args__ = (
         sa.CheckConstraint(sa.func.uuid_extract_version(uuid).is_not_distinct_from(7), name="result_uuidv7"),
