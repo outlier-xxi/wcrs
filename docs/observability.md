@@ -27,32 +27,33 @@ flowchart LR
   (`wcrs_inference_queue_duration_seconds`) is omitted because synchronous
   execution has no inference queue.
 - **Scoring overview** ([scoring-overview.json](../docker/grafana/dashboards/scoring-overview.json)):
-  active model version and deployment (`wcrs_active_model_info`), scoring
-  throughput and p50/p95/p99 latency, success/failure outcomes, live risk
-  labels (`wcrs_predictions_total`), new submission volume by `source_system`
-  from VictoriaLogs `scoring_submission_created` events, error codes, and
-  idempotency replays. Raw predictions (`wcrs_raw_predictions_total`) and
-  replays (`wcrs_idempotency_replays_total`) are excluded from live prediction
-  totals. Drift panels live in a separate dashboard.
+  the top row summarizes live predictions (`wcrs_predictions_total`), high-risk
+  share, scoring errors, and idempotent replays for the selected time range.
+  Prediction totals exclude raw predictions and replays. The charts show
+  attempts (`wcrs_scoring_attempts_total`), model scoring latency, high-risk
+  share, and new Scoring submissions by source from VictoriaLogs
+  `scoring_submission_created` events. Expand **Scoring diagnostics** for the
+  active model and deployment (`wcrs_active_model_info`), error codes, and
+  replays by source. An available API scrape with no recorded errors shows
+  zero. High-risk share and latency require scoring activity.
 - **Drift overview** ([drift-overview.json](../docker/grafana/dashboards/drift-overview.json)):
-  monitor evaluation status (`wcrs_monitor_evaluation_status`), last successful
-  evaluation age (`wcrs_monitor_last_success_timestamp_seconds`), configured
-  sample minimum (`wcrs_monitor_min_samples`), active deployment indicator
-  (`wcrs_monitor_deployment_active`), per-deployment observation counts
-  (`wcrs_monitor_window_observations`), readiness (`wcrs_monitor_window_ready`),
-  window state (`empty`, `collecting`, `ready` via `wcrs_monitor_window_state`),
-  PSI thresholds (`wcrs_monitor_psi_warning_threshold` at `0.10`,
-  `wcrs_monitor_psi_high_threshold` at `0.25`), drifted feature share
-  (`wcrs_monitor_drifted_features_share`), and ready-window feature drift
-  (`wcrs_monitor_feature_psi`, `wcrs_monitor_feature_ks_statistic`,
-  `wcrs_monitor_feature_ks_pvalue`) across `requested_amount`, `employees`,
-  `annual_revenue`, `revenue_per_employee`, and `requested_to_revenue`, plus
-  model prediction high-risk share (`wcrs_monitor_prediction_high_risk_live_share`),
-  offline model baseline (`wcrs_monitor_prediction_high_risk_baseline_share`),
-  signed percentage-point change (`wcrs_monitor_prediction_high_risk_share_change_pp`),
-  and baseline availability (`wcrs_monitor_prediction_baseline_available`,
-  distinguishing unavailable baselines from a measured zero). Prediction metrics
-  reflect model predictions only, independent of repayment outcomes.
+  start with monitor health, time since the last successful evaluation
+  (`wcrs_monitor_last_success_timestamp_seconds`), and the active deployment's
+  window state and observations. The schedule shows the configured lookback
+  and evaluation interval. The PSI chart compares `requested_amount`,
+  `employees`, `annual_revenue`, `revenue_per_employee`, and
+  `requested_to_revenue` against the Reference dataset, alongside the warning
+  and high thresholds. The feature share (`wcrs_monitor_drifted_features_share`)
+  and the PSI chart require a fresh, successful evaluation with a ready window.
+  Prediction panels compare the live high-risk share
+  (`wcrs_monitor_prediction_high_risk_live_share`) with the offline model
+  baseline (`wcrs_monitor_prediction_high_risk_baseline_share`) and show the
+  difference in percentage points
+  (`wcrs_monitor_prediction_high_risk_share_change_pp`). The baseline status
+  (`wcrs_monitor_prediction_baseline_available`) explains why a comparison may
+  be unavailable. These predictions are independent of repayment outcomes.
+  Expand **Drift diagnostics** for deployment identifiers, thresholds, KS
+  statistics and p-values, and monitor logs.
 
 ## Initial alert conditions
 

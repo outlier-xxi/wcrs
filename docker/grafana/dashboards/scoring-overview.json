@@ -15,7 +15,7 @@
       }
     ]
   },
-  "description": "Active model and deployment, live scoring throughput and latency, attempt outcomes, live risk labels (excluding raw predictions and replays), new submission volume by source system, error codes, and idempotency replays.",
+  "description": "Live Scoring activity in the selected time range, including predictions, high-risk share, errors and idempotent replays.",
   "editable": false,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -29,17 +29,18 @@
       },
       "fieldConfig": {
         "defaults": {
-          "noValue": "No active deployment"
+          "unit": "none",
+          "decimals": 0
         },
         "overrides": []
       },
       "gridPos": {
         "h": 4,
-        "w": 12,
+        "w": 6,
         "x": 0,
         "y": 0
       },
-      "id": 1,
+      "id": 2,
       "options": {
         "colorMode": "none",
         "graphMode": "none",
@@ -52,7 +53,7 @@
           "fields": "",
           "values": false
         },
-        "textMode": "name"
+        "textMode": "value"
       },
       "targets": [
         {
@@ -61,15 +62,16 @@
             "uid": "victoriametrics"
           },
           "editorMode": "code",
-          "expr": "wcrs_active_model_info == 1",
+          "expr": "sum(increase(wcrs_predictions_total[$__range])) or on() (0 * (max(max_over_time(up{job=\"wcrs-api\"}[$__range])) == 1))",
           "instant": true,
-          "legendFormat": "version {{model_version}} | deployment {{deployment_id}}",
+          "legendFormat": "",
           "range": false,
           "refId": "A"
         }
       ],
-      "title": "Active Model & Deployment",
-      "type": "stat"
+      "title": "Live predictions",
+      "type": "stat",
+      "description": "Committed predictions in the selected time range. Raw predictions and idempotent replays are excluded."
     },
     {
       "datasource": {
@@ -78,8 +80,75 @@
       },
       "fieldConfig": {
         "defaults": {
-          "noValue": "0",
-          "unit": "short"
+          "unit": "percentunit",
+          "decimals": 1,
+          "min": 0,
+          "max": 1,
+          "noValue": "No live predictions"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 0
+      },
+      "id": 10,
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "editorMode": "code",
+          "expr": "(sum(increase(wcrs_predictions_total{risk_label=\"high_risk\"}[$__range])) or on() (0 * sum(increase(wcrs_predictions_total[$__range])))) / (sum(increase(wcrs_predictions_total[$__range])) > 0)",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "High-risk share",
+      "type": "stat",
+      "description": "Proportion of committed live predictions labeled high risk in the selected time range. Requires at least one prediction."
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -89,7 +158,7 @@
         "x": 12,
         "y": 0
       },
-      "id": 2,
+      "id": 11,
       "options": {
         "colorMode": "value",
         "graphMode": "none",
@@ -102,7 +171,7 @@
           "fields": "",
           "values": false
         },
-        "textMode": "value_and_name"
+        "textMode": "value"
       },
       "targets": [
         {
@@ -111,15 +180,16 @@
             "uid": "victoriametrics"
           },
           "editorMode": "code",
-          "expr": "sum by (status) (wcrs_scoring_attempts_total)",
+          "expr": "sum(increase(wcrs_scoring_errors_total[$__range])) or on() (0 * (max(max_over_time(up{job=\"wcrs-api\"}[$__range])) == 1))",
           "instant": true,
-          "legendFormat": "{{status}}",
+          "legendFormat": "",
           "range": false,
           "refId": "A"
         }
       ],
-      "title": "Live Scoring Outcomes",
-      "type": "stat"
+      "title": "Scoring errors",
+      "type": "stat",
+      "description": "Failed scoring attempts recorded in the selected time range. Zero means the API was scraped and recorded no scoring errors."
     },
     {
       "datasource": {
@@ -128,8 +198,8 @@
       },
       "fieldConfig": {
         "defaults": {
-          "noValue": "0",
-          "unit": "short"
+          "unit": "none",
+          "decimals": 0
         },
         "overrides": []
       },
@@ -141,7 +211,7 @@
       },
       "id": 3,
       "options": {
-        "colorMode": "value",
+        "colorMode": "none",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
@@ -152,7 +222,7 @@
           "fields": "",
           "values": false
         },
-        "textMode": "value_and_name"
+        "textMode": "value"
       },
       "targets": [
         {
@@ -161,15 +231,16 @@
             "uid": "victoriametrics"
           },
           "editorMode": "code",
-          "expr": "sum by (source_system) (wcrs_idempotency_replays_total)",
+          "expr": "sum(increase(wcrs_idempotency_replays_total[$__range])) or on() (0 * (max(max_over_time(up{job=\"wcrs-api\"}[$__range])) == 1))",
           "instant": true,
-          "legendFormat": "{{source_system}}",
+          "legendFormat": "",
           "range": false,
           "refId": "A"
         }
       ],
-      "title": "Idempotency Replays (Total)",
-      "type": "stat"
+      "title": "Idempotent replays",
+      "type": "stat",
+      "description": "Requests that returned a stored successful result in the selected time range."
     },
     {
       "datasource": {
@@ -213,8 +284,9 @@
           "refId": "A"
         }
       ],
-      "title": "Scoring Throughput by Source & Status",
-      "type": "timeseries"
+      "title": "Scoring attempts per second",
+      "type": "timeseries",
+      "description": "Live scoring attempts by source system and outcome, averaged over one minute. Replays use a stored result."
     },
     {
       "datasource": {
@@ -223,7 +295,8 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "s"
+          "unit": "s",
+          "decimals": 1
         },
         "overrides": []
       },
@@ -280,8 +353,9 @@
           "refId": "C"
         }
       ],
-      "title": "Scoring Latency Percentiles (p50 / p95 / p99)",
-      "type": "timeseries"
+      "title": "Model scoring latency",
+      "type": "timeseries",
+      "description": "Model input preparation, prediction, and output validation latency. Percentiles use attempts in the last five minutes and are unavailable without attempts."
     },
     {
       "datasource": {
@@ -290,8 +364,10 @@
       },
       "fieldConfig": {
         "defaults": {
-          "noValue": "0",
-          "unit": "short"
+          "unit": "percentunit",
+          "decimals": 1,
+          "min": 0,
+          "max": 1
         },
         "overrides": []
       },
@@ -303,18 +379,15 @@
       },
       "id": 6,
       "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
         },
-        "textMode": "value_and_name"
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       },
       "targets": [
         {
@@ -323,15 +396,16 @@
             "uid": "victoriametrics"
           },
           "editorMode": "code",
-          "expr": "sum by (risk_label) (wcrs_predictions_total)",
-          "instant": true,
-          "legendFormat": "{{risk_label}}",
-          "range": false,
+          "expr": "(sum(rate(wcrs_predictions_total{risk_label=\"high_risk\"}[2m])) or on() (0 * sum(rate(wcrs_predictions_total[2m])))) / (sum(rate(wcrs_predictions_total[2m])) > 0)",
+          "instant": false,
+          "legendFormat": "High-risk share",
+          "range": true,
           "refId": "A"
         }
       ],
-      "title": "Live Risk Labels (Excludes Raw & Replays)",
-      "type": "stat"
+      "title": "High-risk share over time",
+      "type": "timeseries",
+      "description": "Share of committed live predictions labeled high risk in a rolling two-minute window. Gaps indicate no live predictions in that window."
     },
     {
       "datasource": {
@@ -340,8 +414,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "noValue": "0",
-          "unit": "short"
+          "noValue": "No submission events",
+          "unit": "none",
+          "decimals": 0,
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
         },
         "overrides": []
       },
@@ -353,7 +433,7 @@
       },
       "id": 7,
       "options": {
-        "displayMode": "gradient",
+        "displayMode": "basic",
         "minVizHeight": 10,
         "minVizWidth": 0,
         "orientation": "horizontal",
@@ -380,98 +460,166 @@
           "refId": "A"
         }
       ],
-      "title": "New Submission Volume by Source System",
-      "type": "bargauge"
+      "title": "New submissions by source",
+      "type": "bargauge",
+      "description": "New Scoring submissions created in the selected time range, counted from API logs. Replays reuse an existing submission."
     },
     {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
+      "id": 12,
+      "title": "Scoring diagnostics",
+      "type": "row",
+      "collapsed": true,
+      "panels": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "No active deployment"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 3,
+            "w": 24,
+            "x": 0,
+            "y": 21
+          },
+          "id": 1,
+          "options": {
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "auto",
+            "orientation": "auto",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "name"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "victoriametrics"
+              },
+              "editorMode": "code",
+              "expr": "wcrs_active_model_info == 1",
+              "instant": true,
+              "legendFormat": "version {{model_version}} | deployment {{deployment_id}}",
+              "range": false,
+              "refId": "A"
+            }
+          ],
+          "title": "Active model and deployment",
+          "type": "stat",
+          "description": "Model version and deployment identifiers returned by the API at the end of the selected time range."
         },
-        "overrides": []
-      },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 24
+          },
+          "id": 8,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "victoriametrics"
+              },
+              "editorMode": "code",
+              "expr": "sum by (error_code) (increase(wcrs_scoring_errors_total[5m])) or on() label_replace(0 * (max(up{job=\"wcrs-api\"}) == 1), \"error_code\", \"No errors\", \"__name__\", \".*\")",
+              "instant": false,
+              "legendFormat": "{{error_code}}",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "Scoring errors by code",
+          "type": "timeseries",
+          "description": "Rolling five-minute counts by error code. Zero means a healthy scrape with no recorded scoring errors."
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 24
+          },
+          "id": 9,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "victoriametrics"
+              },
+              "editorMode": "code",
+              "expr": "sum by (source_system) (increase(wcrs_idempotency_replays_total[5m]))",
+              "legendFormat": "{{source_system}}",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "Idempotent replays by source",
+          "type": "timeseries",
+          "description": "Rolling five-minute counts of stored results returned to retries."
+        }
+      ],
       "gridPos": {
-        "h": 8,
-        "w": 12,
+        "h": 1,
+        "w": 24,
         "x": 0,
         "y": 20
-      },
-      "id": 8,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "sum by (source_system, error_code) (increase(wcrs_scoring_errors_total[5m]))",
-          "legendFormat": "{{source_system}}: {{error_code}}",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Scoring Error Codes",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 20
-      },
-      "id": 9,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "sum by (source_system) (increase(wcrs_idempotency_replays_total[5m]))",
-          "legendFormat": "{{source_system}}",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Idempotency Replays Over Time",
-      "type": "timeseries"
+      }
     }
   ],
   "refresh": "10s",
@@ -491,6 +639,6 @@
   "timezone": "utc",
   "title": "WCRS Scoring Overview",
   "uid": "wcrs-scoring-overview",
-  "version": 1,
+  "version": 2,
   "weekStart": ""
 }

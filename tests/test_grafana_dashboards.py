@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -75,15 +76,22 @@ def test_compose_mounts_dashboards_and_parameterizes_all_host_ports() -> None:
         ), f"{service_name} did not publish overridden port {host_port}"
 
 
-def _iter_panel_targets(dashboard: dict[str, object]) -> list[tuple[dict[str, object], dict[str, object]]]:
-    """Flatten (panel, target) pairs from a Grafana dashboard."""
-    pairs: list[tuple[dict[str, object], dict[str, object]]] = []
+def _iter_panels(dashboard: dict[str, object]) -> Iterator[dict[str, object]]:
+    """Include panels nested in collapsed Grafana rows."""
     for panel in dashboard.get("panels", []):
         if isinstance(panel, dict):
-            for target in panel.get("targets", []):
-                if isinstance(target, dict):
-                    pairs.append((panel, target))
-    return pairs
+            yield panel
+            yield from _iter_panels(panel)
+
+
+def _iter_panel_targets(dashboard: dict[str, object]) -> list[tuple[dict[str, object], dict[str, object]]]:
+    """Flatten (panel, target) pairs from a Grafana dashboard."""
+    return [
+        (panel, target)
+        for panel in _iter_panels(dashboard)
+        for target in panel.get("targets", [])
+        if isinstance(target, dict)
+    ]
 
 
 def _all_exprs(dashboard: dict[str, object]) -> list[str]:
@@ -194,6 +202,17 @@ def test_scoring_overview_dashboard_covers_required_panels_and_exclusions() -> N
         "_msg:scoring_submission_created" in expr and "source_system" in expr
         for expr in vl_exprs
     )
+    summary_panels = {panel["title"]: panel for panel in dashboard["panels"] if panel["type"] == "stat"}
+    assert set(summary_panels) == {
+        "Live predictions", "High-risk share", "Scoring errors", "Idempotent replays",
+    }
+    for panel in summary_panels.values():
+        query = panel["targets"][0]
+        assert query["instant"] is True
+        assert "$__range" in query["expr"]
+    error_count = summary_panels["Scoring errors"]["targets"][0]["expr"]
+    assert 'or on() (0 * (max(max_over_time(up{job="wcrs-api"}[$__range])) == 1))' in error_count
+
     # Omit drift analysis
     lowered_dashboard = json.dumps(dashboard).lower()
     assert "drift" not in lowered_dashboard
@@ -233,16 +252,24 @@ def test_drift_overview_dashboard_covers_readiness_states_and_monitor_health() -
     assert "wcrs_monitor_drifted_features_share" in joined
     assert "wcrs_monitor_psi_warning_threshold" in joined
     assert "wcrs_monitor_psi_high_threshold" in joined
-    for feature_name in (
-        "requested_amount",
-        "employees",
-        "annual_revenue",
-        "revenue_per_employee",
-        "requested_to_revenue",
-    ):
-        assert f'wcrs_monitor_feature_psi{{feature="{feature_name}"}}' in joined
-        assert f'wcrs_monitor_feature_ks_statistic{{feature="{feature_name}"}}' in joined
-        assert f'wcrs_monitor_feature_ks_pvalue{{feature="{feature_name}"}}' in joined
+    visible_panels = {panel["id"]: panel for panel in dashboard["panels"]}
+    assert visible_panels[13]["title"] == "Drifted feature share"
+    assert visible_panels[29]["title"] == "High-risk share change (pp)"
+    feature_panel = visible_panels[10]
+    feature_query = feature_panel["targets"][0]["expr"]
+    assert "max by (feature)" in feature_query
+    assert "wcrs_monitor_deployment_active == 1" in feature_query
+    assert "wcrs_monitor_window_ready == 1" in feature_query
+    assert "wcrs_monitor_evaluation_status) == 1" in feature_query
+    assert "wcrs_monitor_last_success_timestamp_seconds" in feature_query
+    assert {
+        override["matcher"]["options"]
+        for override in feature_panel["fieldConfig"]["overrides"]
+        if override["properties"][0]["id"] == "displayName"
+    } == {
+        "requested_amount", "employees", "annual_revenue",
+        "revenue_per_employee", "requested_to_revenue",
+    }
     assert "wcrs_monitor_prediction_high_risk_live_share" in joined
     assert "wcrs_monitor_prediction_high_risk_baseline_share" in joined
     assert "wcrs_monitor_prediction_high_risk_share_change_pp" in joined
