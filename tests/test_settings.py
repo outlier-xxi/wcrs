@@ -104,6 +104,8 @@ def test_monitor_settings_defaults_and_credential_redaction(
     assert settings.monitor_interval_seconds == 900.0
     assert settings.monitor_window_hours == 24.0
     assert settings.monitor_min_samples == 200
+    assert settings.monitor_psi_warning_threshold == pytest.approx(0.10)
+    assert settings.monitor_psi_high_threshold == pytest.approx(0.25)
     assert str(settings.monitor_profiles_dir) == "profiles"
     assert settings.database_url.username == "wcrs_monitor"
     assert "monitor-secret-value" not in repr(settings)
@@ -120,6 +122,8 @@ def test_monitor_settings_accepts_overrides(
     monkeypatch.setenv("MONITOR_MIN_SAMPLES", "50")
     monkeypatch.setenv("MONITOR_HOST", "0.0.0.0")
     monkeypatch.setenv("MONITOR_PORT", "9001")
+    monkeypatch.setenv("MONITOR_PSI_WARNING_THRESHOLD", "0.15")
+    monkeypatch.setenv("MONITOR_PSI_HIGH_THRESHOLD", "0.30")
     monkeypatch.setenv("MONITOR_PROFILES_DIR", "/profiles")
     monkeypatch.setenv("SERVICE_NAME", "wcrs-monitor-dev")
 
@@ -128,6 +132,8 @@ def test_monitor_settings_accepts_overrides(
     assert settings.monitor_interval_seconds == 30.5
     assert settings.monitor_window_hours == 12.0
     assert settings.monitor_min_samples == 50
+    assert settings.monitor_psi_warning_threshold == pytest.approx(0.15)
+    assert settings.monitor_psi_high_threshold == pytest.approx(0.30)
     assert settings.monitor_host == "0.0.0.0"
     assert settings.monitor_port == 9001
     assert str(settings.monitor_profiles_dir) == "/profiles"
@@ -145,6 +151,10 @@ def test_monitor_settings_accepts_overrides(
         ("MONITOR_MIN_SAMPLES", "-10"),
         ("MONITOR_PORT", "0"),
         ("MONITOR_PORT", "65536"),
+        ("MONITOR_PSI_WARNING_THRESHOLD", "0"),
+        ("MONITOR_PSI_WARNING_THRESHOLD", "-0.1"),
+        ("MONITOR_PSI_HIGH_THRESHOLD", "0.10"),
+        ("MONITOR_PSI_HIGH_THRESHOLD", "0.05"),
     ],
 )
 def test_monitor_settings_rejects_invalid_values(

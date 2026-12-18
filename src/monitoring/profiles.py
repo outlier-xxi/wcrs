@@ -91,8 +91,11 @@ class ReferenceProfile(BaseModel):
             raise ValueError("dataset_sha256 must be a 64-character lowercase hex digest")
         if not _SHA256_RE.fullmatch(self.profile_sha256):
             raise ValueError("profile_sha256 must be a 64-character lowercase hex digest")
-        if "requested_amount" not in self.features:
-            raise ValueError("Profile must include requested_amount feature")
+        missing_features = [name for name in FEATURE_DEFINITIONS if name not in self.features]
+        if missing_features:
+            raise ValueError(
+                f"Profile is missing required features: {', '.join(missing_features)}"
+            )
         for key, feature in self.features.items():
             if feature.name != key:
                 raise ValueError(f"Feature key {key!r} does not match {feature.name!r}")
@@ -155,9 +158,18 @@ def _read_validated_dataset(
         raise ValueError("Invalid reference dataset SHA-256")
 
     observations: list[FeatureObservation] = []
-    for line in lines:
+    for line_num, line in enumerate(lines, start=1):
         row = json.loads(line, parse_float=Decimal)
-        observations.append(FeatureObservation(requested_amount=row["requested_amount"]))
+        for col in ("requested_amount", "employees", "annual_revenue"):
+            if col not in row:
+                raise ValueError(f"Dataset row {line_num} missing required column {col!r}")
+        observations.append(
+            FeatureObservation(
+                requested_amount=row["requested_amount"],
+                employees=row["employees"],
+                annual_revenue=row["annual_revenue"],
+            )
+        )
 
     return version, row_count, actual_sha, observations
 

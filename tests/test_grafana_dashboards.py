@@ -230,7 +230,19 @@ def test_drift_overview_dashboard_covers_readiness_states_and_monitor_health() -
     assert "wcrs_monitor_feature_psi" in joined
     assert "wcrs_monitor_feature_ks_statistic" in joined
     assert "wcrs_monitor_feature_ks_pvalue" in joined
-    assert "requested_amount" in joined
+    assert "wcrs_monitor_drifted_features_share" in joined
+    assert "wcrs_monitor_psi_warning_threshold" in joined
+    assert "wcrs_monitor_psi_high_threshold" in joined
+    for feature_name in (
+        "requested_amount",
+        "employees",
+        "annual_revenue",
+        "revenue_per_employee",
+        "requested_to_revenue",
+    ):
+        assert f'wcrs_monitor_feature_psi{{feature="{feature_name}"}}' in joined
+        assert f'wcrs_monitor_feature_ks_statistic{{feature="{feature_name}"}}' in joined
+        assert f'wcrs_monitor_feature_ks_pvalue{{feature="{feature_name}"}}' in joined
 
     vl_targets = [
         (panel, target)
@@ -263,4 +275,7 @@ def test_observability_docs_cover_dashboards_and_initial_alert_conditions() -> N
     assert "Critical" in content
     assert "High" in content
     assert "Warning" in content
+    assert "wcrs_monitor_drifted_features_share" in content
+    assert "revenue_per_employee" in content
+    assert "requested_to_revenue" in content
     assert "/home/" not in content

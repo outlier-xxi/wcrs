@@ -17,7 +17,12 @@ from pydantic import SecretStr
 from src.api.app import create_app
 from src.common.settings import MonitorSettings, Settings
 from src.monitoring.app import create_monitor_app
-from src.monitoring.drift import DriftSnapshot, FeatureDriftMetric
+from src.monitoring.drift import (
+    DriftedFeatureShareMetric,
+    DriftSnapshot,
+    FeatureDriftMetric,
+)
+from src.monitoring.features import FEATURE_DEFINITIONS
 from src.monitoring.profiles import ProfileError
 from src.monitoring.readiness import (
     DeploymentReadiness,
@@ -142,6 +147,22 @@ async def test_monitor_scrapes_never_query_db_and_track_state_transitions(
                 ),
             ),
         ),
+        ReadinessSnapshot(
+            evaluated_at=now,
+            window_start=now - timedelta(hours=24),
+            min_samples=5,
+            deployments=(
+                DeploymentReadiness(
+                    deployment_id=dep_id,
+                    model_version=ver_id,
+                    observation_count=6,
+                    min_samples=5,
+                    state=ReadinessState.READY,
+                    is_ready=True,
+                    is_active=True,
+                ),
+            ),
+        ),
         RuntimeError("simulated database read failure"),
     ]
     eval_calls = 0
@@ -173,12 +194,48 @@ async def test_monitor_scrapes_never_query_db_and_track_state_transitions(
         return item
 
     async def fake_drift(
-        conn: object, *, snapshot: ReadinessSnapshot, profile_store: object
+        conn: object,
+        *,
+        snapshot: ReadinessSnapshot,
+        profile_store: object,
+        psi_warning_threshold: float = 0.10,
     ) -> DriftSnapshot:
-        del conn, profile_store
+        del conn, profile_store, psi_warning_threshold
         ready = [d for d in snapshot.deployments if d.is_ready]
         if not ready:
-            return DriftSnapshot(readiness=snapshot, feature_metrics=())
+            return DriftSnapshot(
+                readiness=snapshot,
+                feature_metrics=(),
+                drifted_feature_shares=(),
+            )
+        if eval_calls == 3:
+            # Ready cycle 1: all 5 features evaluated, 2 flagged (>= 0.10) -> 0.4 share.
+            return DriftSnapshot(
+                readiness=snapshot,
+                feature_metrics=tuple(
+                    FeatureDriftMetric(
+                        deployment_id=d.deployment_id,
+                        model_version=d.model_version,
+                        dataset_version="0.0.1",
+                        feature=feature_name,
+                        psi=0.30 if feature_name == "requested_amount" else (0.10 if feature_name == "requested_to_revenue" else 0.02),
+                        ks_statistic=0.25,
+                        ks_pvalue=0.04,
+                    )
+                    for d in ready
+                    for feature_name in FEATURE_DEFINITIONS
+                ),
+                drifted_feature_shares=tuple(
+                    DriftedFeatureShareMetric(
+                        deployment_id=d.deployment_id,
+                        model_version=d.model_version,
+                        dataset_version="0.0.1",
+                        share=0.4,
+                    )
+                    for d in ready
+                ),
+            )
+        # Ready cycle 2: partial feature failure suppresses drifted_feature_shares.
         return DriftSnapshot(
             readiness=snapshot,
             feature_metrics=tuple(
@@ -193,6 +250,7 @@ async def test_monitor_scrapes_never_query_db_and_track_state_transitions(
                 )
                 for d in ready
             ),
+            drifted_feature_shares=(),
         )
 
     monkeypatch.setattr("src.monitoring.app.create_db_engine", lambda _s: DummyEngine())
@@ -241,6 +299,8 @@ async def test_monitor_scrapes_never_query_db_and_track_state_transitions(
         assert _sample_value(m1, "wcrs_monitor_min_samples") == 5.0
         assert _sample_value(m1, "wcrs_monitor_window_seconds") == 86400.0
         assert _sample_value(m1, "wcrs_monitor_evaluation_interval_seconds") == 60.0
+        assert _sample_value(m1, "wcrs_monitor_psi_warning_threshold") == pytest.approx(0.10)
+        assert _sample_value(m1, "wcrs_monitor_psi_high_threshold") == pytest.approx(0.25)
         labels = {"deployment_id": str(dep_id), "model_version": str(ver_id)}
         assert _sample_value(m1, "wcrs_monitor_window_observations", **labels) == 0.0
         assert _sample_value(m1, "wcrs_monitor_window_ready", **labels) == 0.0
@@ -260,7 +320,7 @@ async def test_monitor_scrapes_never_query_db_and_track_state_transitions(
         assert _sample_value(m2, "wcrs_monitor_window_state", **labels, state="collecting") == 1.0
         assert _sample_value(m2, "wcrs_monitor_window_state", **labels, state="ready") == 0.0
 
-        # Drive cycle 3 -> ready.
+        # Drive cycle 3 -> ready (all 5 features, drifted share = 0.4).
         assert await evaluate_once(app) is True
         m3 = _parse_metrics((await client.get("/metrics")).text)
         assert _sample_value(m3, "wcrs_monitor_window_observations", **labels) == 5.0
@@ -268,9 +328,12 @@ async def test_monitor_scrapes_never_query_db_and_track_state_transitions(
         assert _sample_value(m3, "wcrs_monitor_window_state", **labels, state="empty") == 0.0
         assert _sample_value(m3, "wcrs_monitor_window_state", **labels, state="collecting") == 0.0
         assert _sample_value(m3, "wcrs_monitor_window_state", **labels, state="ready") == 1.0
-        drift_labels = {**labels, "dataset_version": "0.0.1", "feature": "requested_amount"}
+        share_labels = {**labels, "dataset_version": "0.0.1"}
+        assert _sample_value(m2, "wcrs_monitor_drifted_features_share", **share_labels) is None
+        assert _sample_value(m3, "wcrs_monitor_drifted_features_share", **share_labels) == pytest.approx(0.4)
+        drift_labels = {**share_labels, "feature": "requested_amount"}
         assert _sample_value(m2, "wcrs_monitor_feature_psi", **drift_labels) is None
-        assert _sample_value(m3, "wcrs_monitor_feature_psi", **drift_labels) == pytest.approx(0.12)
+        assert _sample_value(m3, "wcrs_monitor_feature_psi", **drift_labels) == pytest.approx(0.30)
         assert _sample_value(
             m3, "wcrs_monitor_feature_ks_statistic", **drift_labels
         ) == pytest.approx(0.25)
@@ -280,7 +343,17 @@ async def test_monitor_scrapes_never_query_db_and_track_state_transitions(
         ready_ts = _sample_value(m3, "wcrs_monitor_last_success_timestamp_seconds")
         assert ready_ts is not None and ready_ts >= first_ts
 
-        # Drive cycle 4 -> failure keeps cached counts and last_success_timestamp, sets status=0.
+        # Drive cycle 4 -> ready with suppressed drifted_feature_shares clears previous share.
+        assert await evaluate_once(app) is True
+        m3_suppressed = _parse_metrics((await client.get("/metrics")).text)
+        assert _sample_value(m3_suppressed, "wcrs_monitor_window_observations", **labels) == 6.0
+        assert (
+            _sample_value(m3_suppressed, "wcrs_monitor_drifted_features_share", **share_labels)
+            is None
+        )
+        ready_ts = _sample_value(m3_suppressed, "wcrs_monitor_last_success_timestamp_seconds")
+
+        # Drive cycle 5 -> failure keeps cached counts and last_success_timestamp, sets status=0.
         assert await evaluate_once(app) is False
         assert (await client.get("/health/live")).status_code == 200
         assert (await client.get("/health/ready")).status_code == 503
@@ -288,7 +361,7 @@ async def test_monitor_scrapes_never_query_db_and_track_state_transitions(
         assert _sample_value(m4, "wcrs_monitor_evaluation_status") == 0.0
         assert _sample_value(m4, "wcrs_monitor_evaluations_total", status="error") == 1.0
         assert _sample_value(m4, "wcrs_monitor_last_success_timestamp_seconds") == ready_ts
-        assert _sample_value(m4, "wcrs_monitor_window_observations", **labels) == 5.0
+        assert _sample_value(m4, "wcrs_monitor_window_observations", **labels) == 6.0
 
     # Verify structured logging metadata and secret redaction.
     captured = capsys.readouterr()
@@ -423,22 +496,26 @@ async def test_monitor_service_postgres_end_to_end_and_api_independence(
                 _sample_value(m_ready, "wcrs_monitor_window_state", **labels, state="ready")
                 == 1.0
             )
-            drift_labels = {
-                **labels,
-                "dataset_version": "0.0.1",
-                "feature": "requested_amount",
-            }
-            assert _sample_value(m_curr, "wcrs_monitor_feature_psi", **drift_labels) is None
-            psi_val = _sample_value(m_ready, "wcrs_monitor_feature_psi", **drift_labels)
-            ks_stat = _sample_value(
-                m_ready, "wcrs_monitor_feature_ks_statistic", **drift_labels
-            )
-            ks_pval = _sample_value(
-                m_ready, "wcrs_monitor_feature_ks_pvalue", **drift_labels
-            )
-            assert psi_val is not None and psi_val >= 0.0
-            assert ks_stat is not None and 0.0 <= ks_stat <= 1.0
-            assert ks_pval is not None and 0.0 <= ks_pval <= 1.0
+            share_labels = {**labels, "dataset_version": "0.0.1"}
+            assert _sample_value(m_curr, "wcrs_monitor_drifted_features_share", **share_labels) is None
+            share_val = _sample_value(m_ready, "wcrs_monitor_drifted_features_share", **share_labels)
+            assert share_val is not None and 0.0 <= share_val <= 1.0
+            for feature_name in FEATURE_DEFINITIONS:
+                drift_labels = {
+                    **share_labels,
+                    "feature": feature_name,
+                }
+                assert _sample_value(m_curr, "wcrs_monitor_feature_psi", **drift_labels) is None
+                psi_val = _sample_value(m_ready, "wcrs_monitor_feature_psi", **drift_labels)
+                ks_stat = _sample_value(
+                    m_ready, "wcrs_monitor_feature_ks_statistic", **drift_labels
+                )
+                ks_pval = _sample_value(
+                    m_ready, "wcrs_monitor_feature_ks_pvalue", **drift_labels
+                )
+                assert psi_val is not None and psi_val >= 0.0
+                assert ks_stat is not None and 0.0 <= ks_stat <= 1.0
+                assert ks_pval is not None and 0.0 <= ks_pval <= 1.0
 
         # Monitor is now stopped -> live scoring API continues serving without error.
         assert (await api_client.get("/health/ready")).status_code == 200

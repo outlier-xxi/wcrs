@@ -37,6 +37,7 @@ async def evaluate_once(app: FastAPI) -> bool:
                 conn,
                 snapshot=snapshot,
                 profile_store=profile_store,
+                psi_warning_threshold=settings.monitor_psi_warning_threshold,
             )
     except (
         SQLAlchemyError,
@@ -62,6 +63,7 @@ async def evaluate_once(app: FastAPI) -> bool:
         succeeded_at=time.time(),
         duration_seconds=elapsed,
         feature_metrics=drift_snapshot.feature_metrics,
+        drifted_feature_shares=drift_snapshot.drifted_feature_shares,
     )
     app.state.evaluation_ok = True
     active_ids = [str(d.deployment_id) for d in snapshot.deployments if d.is_active]
@@ -70,6 +72,7 @@ async def evaluate_once(app: FastAPI) -> bool:
         deployments=len(snapshot.deployments),
         ready_deployments=sum(1 for d in snapshot.deployments if d.is_ready),
         feature_metrics=len(drift_snapshot.feature_metrics),
+        drifted_feature_shares=len(drift_snapshot.drifted_feature_shares),
         active_deployment_id=active_ids[0] if active_ids else None,
         duration_ms=round(elapsed * 1000, 3),
     )
@@ -104,6 +107,8 @@ def create_monitor_app(settings: MonitorSettings | None = None) -> FastAPI:
             min_samples=resolved_settings.monitor_min_samples,
             window_seconds=resolved_settings.monitor_window_hours * 3600.0,
             interval_seconds=resolved_settings.monitor_interval_seconds,
+            psi_warning_threshold=resolved_settings.monitor_psi_warning_threshold,
+            psi_high_threshold=resolved_settings.monitor_psi_high_threshold,
         )
         await evaluate_once(app)
         eval_task = asyncio.create_task(run_evaluation_loop(app))

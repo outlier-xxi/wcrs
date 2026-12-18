@@ -11,24 +11,84 @@ from src.monitoring.features import (
     FeatureObservation,
     extract_feature_values,
 )
-from src.monitoring.stats import build_feature_histogram, compute_ks, compute_psi
+from src.monitoring.stats import (
+    build_feature_histogram,
+    classify_psi_drift,
+    compute_drifted_feature_share,
+    compute_ks,
+    compute_psi,
+)
 
 
-def test_extract_requested_amount_matches_offline_and_online_inputs() -> None:
-    """Apply the identical requested_amount transformation to offline and DB inputs."""
-    assert "requested_amount" in FEATURE_DEFINITIONS
+def test_extract_all_five_features_matches_offline_and_online_inputs() -> None:
+    """Apply identical transformations across all five features and reject invalid inputs."""
+    expected_features = (
+        "requested_amount",
+        "employees",
+        "annual_revenue",
+        "revenue_per_employee",
+        "requested_to_revenue",
+    )
+    assert tuple(FEATURE_DEFINITIONS.keys()) == expected_features
+
     rows = [
-        FeatureObservation(requested_amount=12964.83),
-        FeatureObservation(requested_amount=Decimal("334548.78")),
+        FeatureObservation(
+            requested_amount=12964.83,
+            employees=1,
+            annual_revenue=162074.97,
+        ),
+        FeatureObservation(
+            requested_amount=Decimal("334548.78"),
+            employees=18,
+            annual_revenue=Decimal("2326239.02"),
+        ),
     ]
-    values = extract_feature_values(rows, "requested_amount")
-    assert values.dtype == np.float64
-    assert values.tolist() == pytest.approx([12964.83, 334548.78])
+
+    req = extract_feature_values(rows, "requested_amount")
+    assert req.dtype == np.float64
+    assert req.tolist() == pytest.approx([12964.83, 334548.78])
+
+    emp = extract_feature_values(rows, "employees")
+    assert emp.dtype == np.float64
+    assert emp.tolist() == pytest.approx([1.0, 18.0])
+
+    rev = extract_feature_values(rows, "annual_revenue")
+    assert rev.dtype == np.float64
+    assert rev.tolist() == pytest.approx([162074.97, 2326239.02])
+
+    rev_per_emp = extract_feature_values(rows, "revenue_per_employee")
+    assert rev_per_emp.dtype == np.float64
+    assert rev_per_emp.tolist() == pytest.approx([162074.97 / 1.0, 2326239.02 / 18.0])
+
+    req_to_rev = extract_feature_values(rows, "requested_to_revenue")
+    assert req_to_rev.dtype == np.float64
+    assert req_to_rev.tolist() == pytest.approx([12964.83 / 162074.97, 334548.78 / 2326239.02])
 
     with pytest.raises(ValueError, match="positive"):
-        extract_feature_values([FeatureObservation(requested_amount=0.0)], "requested_amount")
+        extract_feature_values(
+            [FeatureObservation(requested_amount=0.0, employees=5, annual_revenue=1000.0)],
+            "requested_amount",
+        )
+    with pytest.raises(ValueError, match="positive"):
+        extract_feature_values(
+            [FeatureObservation(requested_amount=100.0, employees=0, annual_revenue=1000.0)],
+            "employees",
+        )
+    with pytest.raises(ValueError, match="positive"):
+        extract_feature_values(
+            [FeatureObservation(requested_amount=100.0, employees=5, annual_revenue=0.0)],
+            "annual_revenue",
+        )
+    with pytest.raises(ValueError, match="positive"):
+        extract_feature_values(
+            [FeatureObservation(requested_amount=100.0, employees=5, annual_revenue=-10.0)],
+            "revenue_per_employee",
+        )
     with pytest.raises(ValueError, match="finite"):
-        extract_feature_values([FeatureObservation(requested_amount=math.nan)], "requested_amount")
+        extract_feature_values(
+            [FeatureObservation(requested_amount=math.nan, employees=5, annual_revenue=1000.0)],
+            "requested_to_revenue",
+        )
     with pytest.raises(ValueError, match="Unknown feature"):
         extract_feature_values(rows, "nonexistent_feature")
 
@@ -114,3 +174,58 @@ def test_psi_and_ks_reject_invalid_inputs() -> None:
         compute_ks(np.array([1.0, 2.0]), np.array([], dtype=np.float64))
     with pytest.raises(ValueError, match="finite"):
         compute_ks(np.array([1.0, 2.0]), np.array([1.0, np.inf]))
+
+
+def test_psi_threshold_boundaries_and_drifted_feature_share() -> None:
+    """Enforce 0.10/0.25 PSI boundaries, 40% share for 2/5 flagged, and incomplete suppression."""
+    expected_features = tuple(FEATURE_DEFINITIONS.keys())
+    assert len(expected_features) == 5
+
+    # Exact boundaries around warning (0.10) and high drift (0.25).
+    assert classify_psi_drift(0.0) == "none"
+    assert classify_psi_drift(0.0999) == "none"
+    assert classify_psi_drift(0.10) == "warning"
+    assert classify_psi_drift(0.2499) == "warning"
+    assert classify_psi_drift(0.25) == "high"
+    assert classify_psi_drift(0.35) == "high"
+
+    # Two flagged features (one exactly at 0.10, one exceeding both 0.10 and 0.25) -> 2/5 = 0.40.
+    two_flagged = {
+        "requested_amount": 0.30,
+        "employees": 0.10,
+        "annual_revenue": 0.0999,
+        "revenue_per_employee": 0.0,
+        "requested_to_revenue": 0.05,
+    }
+    assert compute_drifted_feature_share(
+        two_flagged, expected_features=expected_features
+    ) == pytest.approx(0.4, abs=1e-12)
+
+    # Exactly at 0.25 and below 0.10.
+    boundary_high = {
+        "requested_amount": 0.25,
+        "employees": 0.099999,
+        "annual_revenue": 0.0,
+        "revenue_per_employee": 0.01,
+        "requested_to_revenue": 0.09,
+    }
+    assert compute_drifted_feature_share(
+        boundary_high, expected_features=expected_features
+    ) == pytest.approx(0.2, abs=1e-12)
+
+    # Missing or non-finite feature -> suppress aggregate (return None).
+    incomplete = {
+        "requested_amount": 0.30,
+        "employees": 0.10,
+        "annual_revenue": 0.01,
+        "revenue_per_employee": 0.02,
+    }
+    assert (
+        compute_drifted_feature_share(incomplete, expected_features=expected_features)
+        is None
+    )
+    non_finite = {**two_flagged, "annual_revenue": math.nan}
+    assert (
+        compute_drifted_feature_share(non_finite, expected_features=expected_features)
+        is None
+    )

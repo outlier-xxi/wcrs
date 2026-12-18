@@ -8,8 +8,12 @@ from prometheus_client import (
     generate_latest,
 )
 
-from src.monitoring.drift import FeatureDriftMetric
+from src.monitoring.drift import DriftedFeatureShareMetric, FeatureDriftMetric
 from src.monitoring.readiness import ReadinessSnapshot, ReadinessState
+from src.monitoring.stats import (
+    DEFAULT_PSI_HIGH_THRESHOLD,
+    DEFAULT_PSI_WARNING_THRESHOLD,
+)
 
 _ALL_STATES: tuple[ReadinessState, ...] = (
     ReadinessState.EMPTY,
@@ -83,6 +87,16 @@ class MonitorMetrics:
             "Configured monitor evaluation interval in seconds.",
             registry=self.registry,
         )
+        self.psi_warning_threshold = Gauge(
+            "wcrs_monitor_psi_warning_threshold",
+            "Configured PSI warning threshold for feature drift.",
+            registry=self.registry,
+        )
+        self.psi_high_threshold = Gauge(
+            "wcrs_monitor_psi_high_threshold",
+            "Configured PSI high-drift threshold for feature drift.",
+            registry=self.registry,
+        )
         self.feature_psi = Gauge(
             "wcrs_monitor_feature_psi",
             "Population Stability Index (PSI) for ready deployment windows.",
@@ -101,6 +115,12 @@ class MonitorMetrics:
             ("deployment_id", "model_version", "dataset_version", "feature"),
             registry=self.registry,
         )
+        self.drifted_features_share = Gauge(
+            "wcrs_monitor_drifted_features_share",
+            "Fraction of monitored features with PSI at or above the warning threshold for ready deployment windows.",
+            ("deployment_id", "model_version", "dataset_version"),
+            registry=self.registry,
+        )
 
         self.evaluation_status.set(0.0)
         self.last_success_timestamp_seconds.set(0.0)
@@ -111,11 +131,15 @@ class MonitorMetrics:
         min_samples: int,
         window_seconds: float,
         interval_seconds: float,
+        psi_warning_threshold: float = DEFAULT_PSI_WARNING_THRESHOLD,
+        psi_high_threshold: float = DEFAULT_PSI_HIGH_THRESHOLD,
     ) -> None:
         """Export configured monitor thresholds and schedule."""
         self.min_samples.set(min_samples)
         self.window_seconds.set(window_seconds)
         self.evaluation_interval_seconds.set(interval_seconds)
+        self.psi_warning_threshold.set(psi_warning_threshold)
+        self.psi_high_threshold.set(psi_high_threshold)
 
     def record_success(
         self,
@@ -124,6 +148,7 @@ class MonitorMetrics:
         succeeded_at: float,
         duration_seconds: float,
         feature_metrics: tuple[FeatureDriftMetric, ...] = (),
+        drifted_feature_shares: tuple[DriftedFeatureShareMetric, ...] = (),
     ) -> None:
         """Replace cached deployment readiness and drift gauges and mark evaluation healthy."""
         self.window_observations.clear()
@@ -133,6 +158,7 @@ class MonitorMetrics:
         self.feature_psi.clear()
         self.feature_ks_statistic.clear()
         self.feature_ks_pvalue.clear()
+        self.drifted_features_share.clear()
 
         for item in snapshot.deployments:
             labels = {
@@ -157,6 +183,14 @@ class MonitorMetrics:
             self.feature_psi.labels(**drift_labels).set(metric.psi)
             self.feature_ks_statistic.labels(**drift_labels).set(metric.ks_statistic)
             self.feature_ks_pvalue.labels(**drift_labels).set(metric.ks_pvalue)
+
+        for share_metric in drifted_feature_shares:
+            share_labels = {
+                "deployment_id": str(share_metric.deployment_id),
+                "model_version": str(share_metric.model_version),
+                "dataset_version": share_metric.dataset_version,
+            }
+            self.drifted_features_share.labels(**share_labels).set(share_metric.share)
 
         self.evaluation_status.set(1.0)
         self.last_success_timestamp_seconds.set(succeeded_at)

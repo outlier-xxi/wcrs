@@ -1,12 +1,15 @@
 """NumPy PSI and SciPy two-sample Kolmogorov-Smirnov drift calculations."""
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
 from scipy.stats import ks_2samp
+
+DEFAULT_PSI_WARNING_THRESHOLD = 0.10
+DEFAULT_PSI_HIGH_THRESHOLD = 0.25
 
 
 @dataclass(frozen=True)
@@ -109,3 +112,46 @@ def compute_ks(
     live_arr = _validate_finite_non_empty(live_values, name="live_values")
     result = ks_2samp(ref_arr, live_arr, alternative="two-sided", method="auto")
     return KsTestResult(statistic=float(result.statistic), pvalue=float(result.pvalue))
+
+
+def classify_psi_drift(
+    psi: float,
+    *,
+    warning_threshold: float = DEFAULT_PSI_WARNING_THRESHOLD,
+    high_threshold: float = DEFAULT_PSI_HIGH_THRESHOLD,
+) -> str:
+    """Classify a finite PSI value into 'none', 'warning', or 'high'."""
+    if not math.isfinite(psi) or psi < 0.0:
+        raise ValueError("psi must be finite and non-negative")
+    if not math.isfinite(warning_threshold) or warning_threshold <= 0.0:
+        raise ValueError("warning_threshold must be finite and positive")
+    if not math.isfinite(high_threshold) or high_threshold <= warning_threshold:
+        raise ValueError("high_threshold must be greater than warning_threshold")
+    if psi >= high_threshold:
+        return "high"
+    if psi >= warning_threshold:
+        return "warning"
+    return "none"
+
+
+def compute_drifted_feature_share(
+    feature_psi: Mapping[str, float],
+    *,
+    expected_features: Sequence[str],
+    warning_threshold: float = DEFAULT_PSI_WARNING_THRESHOLD,
+) -> float | None:
+    """Compute fraction of expected features with PSI >= warning_threshold, or None if incomplete."""
+    if not expected_features:
+        raise ValueError("expected_features must be non-empty")
+    if not math.isfinite(warning_threshold) or warning_threshold <= 0.0:
+        raise ValueError("warning_threshold must be finite and positive")
+    if any(name not in feature_psi for name in expected_features):
+        return None
+    flagged = 0
+    for name in expected_features:
+        psi = feature_psi[name]
+        if not math.isfinite(psi) or psi < 0.0:
+            return None
+        if psi >= warning_threshold:
+            flagged += 1
+    return float(flagged) / float(len(expected_features))
