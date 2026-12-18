@@ -41,6 +41,19 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+    stop_grace_period: 15s
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "/app/.venv/bin/python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
     logging:
       driver: fluentd
       options:
@@ -81,7 +94,7 @@ services:
     ports:
       - "127.0.0.1:${VL_PORT:-9428}:9428"
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9428/health"]
+      test: ["CMD", "/victoria-logs-prod", "-healthcheck", "-httpListenAddr=:9428"]
       interval: 5s
       timeout: 3s
       retries: 10

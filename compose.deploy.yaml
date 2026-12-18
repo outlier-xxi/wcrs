@@ -1,0 +1,22 @@
+services:
+  db:
+    restart: unless-stopped
+
+  api:
+    restart: unless-stopped
+    ports: !override
+      - "0.0.0.0:${API_PORT:-8260}:8000"
+
+  victoriametrics:
+    restart: unless-stopped
+
+  victorialogs:
+    restart: unless-stopped
+
+  fluent-bit:
+    restart: unless-stopped
+
+  grafana:
+    restart: unless-stopped
+    ports: !override
+      - "0.0.0.0:${GRAFANA_PORT:-13000}:3000"
