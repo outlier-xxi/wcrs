@@ -1,0 +1,140 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: wcrs-monitor-health
+    folder: WCRS
+    interval: 10s
+    rules:
+      - uid: wcrs-monitor-eval-failed
+        title: WCRS Drift Monitor Evaluation Failed
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: victoriametrics
+            model:
+              datasource:
+                type: prometheus
+                uid: victoriametrics
+              editorMode: code
+              expr: >
+                (1 - max(wcrs_monitor_evaluation_status))
+                * on() (sum(wcrs_monitor_evaluations_total) > bool 0)
+                * on() (max(up{job="wcrs-monitor"}) == bool 1)
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - B
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: B
+              type: threshold
+        dashboardUid: wcrs-drift-overview
+        panelId: 1
+        noDataState: OK
+        executionErrorState: Alerting
+        for: 1m
+        annotations:
+          summary: Drift monitor evaluation failed
+          description: >
+            The wcrs-monitor service is reachable, but its latest read-only
+            PostgreSQL drift evaluation failed (wcrs_monitor_evaluation_status == 0).
+            Live scoring continues unaffected; check monitor logs and database
+            permissions or connectivity.
+        labels:
+          severity: high
+          service: wcrs-monitor
+        isPaused: false
+
+      - uid: wcrs-monitor-stale-or-missing
+        title: WCRS Drift Monitor Stale or Missing
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: victoriametrics
+            model:
+              datasource:
+                type: prometheus
+                uid: victoriametrics
+              editorMode: code
+              expr: >
+                absent(up{job="wcrs-monitor"} == 1)
+                or absent(wcrs_monitor_last_success_timestamp_seconds)
+                or absent(wcrs_monitor_evaluation_interval_seconds)
+                or (
+                  (time() - max(wcrs_monitor_last_success_timestamp_seconds))
+                  > bool (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)
+                )
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - B
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: B
+              type: threshold
+        dashboardUid: wcrs-drift-overview
+        panelId: 2
+        noDataState: Alerting
+        executionErrorState: Alerting
+        for: 1m
+        annotations:
+          summary: Drift monitor results are stale or target is missing
+          description: >
+            Either the wcrs-monitor scrape target is down/missing or its last
+            successful evaluation age exceeds
+            2 * wcrs_monitor_evaluation_interval_seconds + 30s.
+        labels:
+          severity: high
+          service: wcrs-monitor
+        isPaused: false
