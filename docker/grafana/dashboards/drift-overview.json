@@ -15,7 +15,7 @@
       }
     ]
   },
-  "description": "Drift monitor evaluation status, last successful evaluation age, active deployment, per-deployment observation counts, empty/collecting/ready window states, and requested_amount PSI/KS drift.",
+  "description": "Drift monitor evaluation status, last successful evaluation age, active deployment, per-deployment observation counts, empty/collecting/ready window states, requested_amount PSI/KS drift, and high-risk model prediction share vs baseline (independent of repayment outcomes).",
   "editable": false,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -601,6 +601,191 @@
     },
     {
       "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "description": "Live high-risk model prediction share compared with offline model baseline share on the reference dataset. These are model predictions, independent of repayment outcomes. Missing baseline series indicates an unavailable baseline (distinct from a measured 0%).",
+      "fieldConfig": {
+        "defaults": {
+          "max": 1,
+          "min": 0,
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 26
+      },
+      "id": 13,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "editorMode": "code",
+          "expr": "wcrs_monitor_prediction_high_risk_live_share",
+          "legendFormat": "Live high-risk prediction share | {{deployment_id}} ({{model_version}} | {{dataset_version}})",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "editorMode": "code",
+          "expr": "wcrs_monitor_prediction_high_risk_baseline_share",
+          "legendFormat": "Baseline high-risk prediction share | {{deployment_id}} ({{model_version}} | {{dataset_version}})",
+          "range": true,
+          "refId": "B"
+        }
+      ],
+      "title": "Model Prediction High-Risk Share (Live vs Baseline — Independent of Repayment Outcomes)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "description": "Signed percentage-point change in live high-risk model prediction share compared with the offline model baseline (independent of repayment outcomes). Omitted when baseline is unavailable.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 26
+      },
+      "id": 14,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "editorMode": "code",
+          "expr": "wcrs_monitor_prediction_high_risk_share_change_pp",
+          "legendFormat": "Change (pp) | {{deployment_id}} ({{model_version}} | {{dataset_version}})",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Model Prediction High-Risk Share Change (pp vs Baseline)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "description": "Distinguishes an available offline model baseline (1, including a measured 0% baseline) from an unavailable baseline (0) for ready model prediction windows.",
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "options": {
+                "0": {
+                  "color": "orange",
+                  "index": 1,
+                  "text": "Unavailable"
+                },
+                "1": {
+                  "color": "green",
+                  "index": 0,
+                  "text": "Available"
+                }
+              },
+              "type": "value"
+            }
+          ],
+          "noValue": "No ready window",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "orange",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 26
+      },
+      "id": 15,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "editorMode": "code",
+          "expr": "wcrs_monitor_prediction_baseline_available",
+          "instant": true,
+          "legendFormat": "{{deployment_id}} ({{model_version}} | {{dataset_version}})",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Model Prediction Baseline Availability (Available vs Unavailable)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
         "type": "victoriametrics-logs-datasource",
         "uid": "victorialogs"
       },
@@ -608,7 +793,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 26
+        "y": 34
       },
       "id": 9,
       "options": {

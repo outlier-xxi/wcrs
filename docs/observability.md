@@ -42,7 +42,13 @@ flowchart LR
   (`wcrs_monitor_window_observations`), readiness (`wcrs_monitor_window_ready`),
   window state (`empty`, `collecting`, `ready` via `wcrs_monitor_window_state`),
   and ready-window `requested_amount` drift (`wcrs_monitor_feature_psi`,
-  `wcrs_monitor_feature_ks_statistic`, `wcrs_monitor_feature_ks_pvalue`).
+  `wcrs_monitor_feature_ks_statistic`, `wcrs_monitor_feature_ks_pvalue`), plus
+  model prediction high-risk share (`wcrs_monitor_prediction_high_risk_live_share`),
+  offline model baseline (`wcrs_monitor_prediction_high_risk_baseline_share`),
+  signed percentage-point change (`wcrs_monitor_prediction_high_risk_share_change_pp`),
+  and baseline availability (`wcrs_monitor_prediction_baseline_available`,
+  distinguishing unavailable baselines from a measured zero). Prediction metrics
+  reflect model predictions only, independent of repayment outcomes.
 
 ## Initial alert conditions
 
