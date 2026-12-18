@@ -18,7 +18,9 @@ flowchart LR
 ## Dashboard
 
 Open **WCRS Overview** at the top level of **Dashboards**. Drift, Scoring, and
-Service are expanded on one scrolling page and share one time range. The
+Service share a six-hour default range. The time picker changes the history
+shown in all three sections. Drift and Service summaries show the state at
+the end of that range. Scoring totals cover the entire selected range. The
 [dashboard definition](../docker/grafana/dashboards/wcrs-overview.json)
 keeps the existing drift UID (`wcrs-drift-overview`) so existing alert links
 open their panels in **Drift**.
@@ -27,10 +29,16 @@ When updating an existing Grafana instance, rename the old **WCRS** folder to
 **Alert rules** before reloading alert provisioning. This keeps the existing
 folder UID for the four Grafana-managed rules.
 
-- **Drift** shows monitor health, time since the last successful evaluation
-  (`wcrs_monitor_last_success_timestamp_seconds`), and the active deployment's
-  window state and observations. The schedule shows the configured lookback
-  and evaluation interval. The PSI chart compares `requested_amount`,
+- **Drift** separates distribution changes from monitor health. **High PSI**
+  means a feature reached the high threshold. **Widespread** means at least
+  40% reached the warning threshold with none reaching high. **High-risk gap**
+  shows the signed change from the model baseline, highlighted at ±10 percentage
+  points. These are snapshot values. [Drift alerts](#drift-alerts) require a
+  sustained change. A healthy monitor can report drift.
+  The schedule shows the active deployment's lookback and evaluation interval.
+  Use **Last success** (`wcrs_monitor_last_success_timestamp_seconds`) and
+  the observed and required sample counts to check for stale or incomplete
+  windows. The PSI chart ranks the latest values for `requested_amount`,
   `employees`, `annual_revenue`, `revenue_per_employee`, and
   `requested_to_revenue` against the Reference dataset, alongside the warning
   and high thresholds. **Drifted feature share**
@@ -45,8 +53,8 @@ folder UID for the four Grafana-managed rules.
   (`wcrs_monitor_prediction_high_risk_share_change_pp`). The baseline status
   (`wcrs_monitor_prediction_baseline_available`) explains why a comparison may
   be unavailable. These predictions are independent of repayment outcomes.
-  Expand **Drift diagnostics** for deployment identifiers, thresholds, KS
-  statistics and p-values, and monitor logs.
+  Expand **Drift diagnostics** for observation history, deployment identifiers,
+  thresholds, KS statistics and p-values, and monitor logs.
 - **Scoring** summarizes live predictions (`wcrs_predictions_total`), high-risk
   share, scoring errors, and idempotent replays for the selected time range.
   Prediction totals exclude raw predictions and replays. The charts show
@@ -55,9 +63,13 @@ folder UID for the four Grafana-managed rules.
   `scoring_submission_created` events. Expand **Scoring diagnostics** for the
   active model and deployment (`wcrs_active_model_info`), error codes, and
   replays by source. An available API scrape with no recorded errors shows
-  zero. High-risk share and latency require scoring activity.
-- **Service** shows request throughput, HTTP status rates, p50/p95/p99 latency,
-  in-flight requests, 5xx/4xx error counts, and recent `level:error` logs.
+  zero. If **High-risk share** shows **No scores**, widen the range to find
+  scoring activity. **No API data** means there was no successful scrape.
+- **Service** shows whether VictoriaMetrics could scrape the API. Check
+  `/health/ready` separately for readiness. Traffic and in-flight panels exclude
+  `/metrics` and `/health/*` so probes cannot make an idle API look busy.
+  HTTP status rates, p50/p95/p99 latency, and 5xx/4xx errors include all routes.
+  Use the recent `level:error` logs to investigate failures.
 
 ## Initial alert conditions
 
