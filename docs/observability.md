@@ -41,8 +41,12 @@ flowchart LR
   (`wcrs_monitor_deployment_active`), per-deployment observation counts
   (`wcrs_monitor_window_observations`), readiness (`wcrs_monitor_window_ready`),
   window state (`empty`, `collecting`, `ready` via `wcrs_monitor_window_state`),
-  and ready-window `requested_amount` drift (`wcrs_monitor_feature_psi`,
-  `wcrs_monitor_feature_ks_statistic`, `wcrs_monitor_feature_ks_pvalue`).
+  PSI thresholds (`wcrs_monitor_psi_warning_threshold` at `0.10`,
+  `wcrs_monitor_psi_high_threshold` at `0.25`), drifted feature share
+  (`wcrs_monitor_drifted_features_share`), and ready-window feature drift
+  (`wcrs_monitor_feature_psi`, `wcrs_monitor_feature_ks_statistic`,
+  `wcrs_monitor_feature_ks_pvalue`) across `requested_amount`, `employees`,
+  `annual_revenue`, `revenue_per_employee`, and `requested_to_revenue`.
 
 ## Initial alert conditions
 
