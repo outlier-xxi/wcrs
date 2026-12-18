@@ -13,6 +13,7 @@ from starlette.routing import BaseRoute
 
 from src.api.deployments import check_active_model_ready, run_model_recovery_loop
 from src.api.errors import install_error_handlers
+from src.api.metrics import ServiceMetrics, install_metrics_middleware
 from src.api.routers.business import create_business_router
 from src.api.routers.operational import create_operational_router
 from src.api.routers.scoring import create_scoring_router
@@ -97,6 +98,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         docs_url=None,
         redoc_url=None,
     )
+    app.state.metrics = ServiceMetrics()
 
     business_router = create_business_router()
     scoring_router = create_scoring_router()
@@ -129,5 +131,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     install_error_handlers(app)
+    install_metrics_middleware(app)
 
     return app
