@@ -366,7 +366,7 @@ async def test_domain_logging_events_correlation_and_sensitive_exclusion(
             "company_details_id": valid_snap_id,
         }
         create_resp = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": idem_success},
             json=score_body,
         )
@@ -404,14 +404,14 @@ async def test_domain_logging_events_correlation_and_sensitive_exclusion(
         assert len(http_create) == 1
         assert http_create[0]["level"] == "info"
         assert http_create[0]["request_id"] == req_create
-        assert http_create[0]["route"] == "/api/v1/business/scoring-submissions"
+        assert http_create[0]["route"] == "/api/v1/scoring/scoring-submissions"
         assert http_create[0]["status_code"] == 201
         assert http_create[0]["submission_id"] == sub_id
         assert http_create[0]["result_id"] == res_id
 
         # 3. Retry replay -> idempotency_replayed (new request_id, same submission_id & result_id).
         replay_resp = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": idem_success},
             json=score_body,
         )
@@ -438,7 +438,7 @@ async def test_domain_logging_events_correlation_and_sensitive_exclusion(
 
         # 4. Idempotency conflict -> WARNING idempotency_conflict + http_request_completed(409).
         conflict_resp = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": idem_success},
             json={**score_body, "requested_amount": "111222.99"},
         )
@@ -464,7 +464,7 @@ async def test_domain_logging_events_correlation_and_sensitive_exclusion(
         # 5. Scoring failures -> ERROR scoring_failed with fast_review_required=True and False.
         for fast_flag in (True, False):
             fail_resp = await client.post(
-                "/api/v1/business/scoring-submissions",
+                "/api/v1/scoring/scoring-submissions",
                 headers={"Idempotency-Key": str(uuid7())},
                 json={
                     **score_body,

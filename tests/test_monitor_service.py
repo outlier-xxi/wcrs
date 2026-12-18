@@ -496,7 +496,7 @@ async def test_monitor_service_postgres_end_to_end_and_api_independence(
             }
             assert (
                 await api_client.post(
-                    "/api/v1/business/scoring-submissions",
+                    "/api/v1/scoring/scoring-submissions",
                     headers={"Idempotency-Key": str(uuid7())},
                     json=sub_payload,
                 )
@@ -517,7 +517,7 @@ async def test_monitor_service_postgres_end_to_end_and_api_independence(
             # Submit 2nd live request -> monitor observes ready (>= 2).
             assert (
                 await api_client.post(
-                    "/api/v1/business/scoring-submissions",
+                    "/api/v1/scoring/scoring-submissions",
                     headers={"Idempotency-Key": str(uuid7())},
                     json=sub_payload,
                 )
@@ -577,7 +577,7 @@ async def test_monitor_service_postgres_end_to_end_and_api_independence(
         # Monitor is now stopped -> live scoring API continues serving without error.
         assert (await api_client.get("/health/ready")).status_code == 200
         post_stop = await api_client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": str(uuid7())},
             json=sub_payload,
         )

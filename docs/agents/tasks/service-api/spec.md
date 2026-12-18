@@ -12,10 +12,12 @@ documentation.
 
 ```mermaid
 flowchart LR
-    B[Business API] --> L[Live scoring]
+    B[Business API] --> D[(Companies & snapshots)]
+    S[Scoring API] --> L[Live scoring]
     L --> P[Prediction]
     L --> H[(Scoring history)]
-    S[Scoring API] --> R[Raw prediction]
+    L --> D
+    S --> R[Raw prediction]
     R --> P
     S --> M[(Model registry)]
     L --> M
@@ -36,9 +38,20 @@ Callers supply business dates and the submission idempotency key.
 | `companies`, `companies/{company_id}` | POST to register, GET or PATCH by UUID |
 | `companies/lookup` | POST to retrieve by Tax ID |
 | `companies/{company_id}/details` | POST to append, GET for financial history |
-| `scoring-submissions` | POST for live scoring, GET to list or retrieve by UUID |
-| `scoring-results` | GET to list or retrieve by UUID |
 | `regions`, `sectors` | List reference values |
+
+Companies and Company details are shared across sources and stand in for
+upstream data ingestion for demo purposes.
+
+### Scoring API under `/api/v1/scoring`
+
+| Resource | Operations |
+| --- | --- |
+| `scoring-submissions` | POST for live scoring, GET to list or retrieve by UUID |
+| `scoring-results` | GET recorded attempts (list or retrieve by UUID) |
+| `predictions` | POST a Raw prediction for testing or troubleshooting |
+| `models`, `model-versions`, `model-deployments` | POST to append, GET to list or retrieve by UUID |
+| `model-deployments/active` | GET the active deployment |
 
 The lending platform owns Applications and lending decisions. Return the
 live prediction in the same HTTP request after persisting it. A high-risk
@@ -46,21 +59,11 @@ prediction is a success. A [Reassessment](../scoring-submissions/spec.md#submiss
 creates a separate Scoring submission with a fresh client UUIDv7 key.
 
 Require `source_system` in the submission JSON body and as a query parameter
-for source-scoped reads. Accept `manual_entry`, `legacy_crm` and
-`new_partner_feed`. Companies and Company details are shared across
-sources. Scope Business API submission and result reads, external Application
-IDs and idempotency keys to the Source system. The service implements no
-authentication. Any caller can declare any supported source, so source
-filtering alone provides no access control.
-
-### Scoring API under `/api/v1/scoring`
-
-| Resource | Operations |
-| --- | --- |
-| `predictions` | POST a Raw prediction for testing or troubleshooting |
-| `models`, `model-versions`, `model-deployments` | POST to append, GET to list or retrieve by UUID |
-| `model-deployments/active` | GET the active deployment |
-| `scoring-results` | GET recorded attempts for troubleshooting |
+for submission reads. Accept `manual_entry`, `legacy_crm` and `new_partner_feed`.
+Scope `scoring-submissions` reads, external Application IDs and idempotency keys
+to the Source system (`scoring-results` accepts an optional `source_system`
+filter). The service implements no authentication. Any caller can declare any
+supported source, so source filtering alone provides no access control.
 
 A Raw prediction uses annual revenue, employees, requested amount and
 currency. Use the specified Model version or the Active model when the
@@ -197,12 +200,13 @@ lists for Regions and Sectors.
 | Model versions | Model |
 | Model deployments | Model version, date range |
 
-Business API submission and result reads always require the Source system,
-including individual lookups and subsequent pages.
+Scoring submission reads always require the Source system, including individual
+lookups and subsequent pages. Scoring result reads accept an optional
+Source system filter.
 
 ## Live scoring
 
-`POST /api/v1/business/scoring-submissions` requires a client UUIDv7 in the
+`POST /api/v1/scoring/scoring-submissions` requires a client UUIDv7 in the
 `Idempotency-Key` header. Example body for a new submission
 
 ```json

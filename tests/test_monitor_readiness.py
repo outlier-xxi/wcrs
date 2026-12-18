@@ -254,14 +254,14 @@ async def test_readiness_counts_window_boundaries_retries_reassessments_and_roll
             }
             assert (
                 await client.post(
-                    "/api/v1/business/scoring-submissions",
+                    "/api/v1/scoring/scoring-submissions",
                     headers={"Idempotency-Key": idem_key},
                     json=sub_body,
                 )
             ).status_code == 201
             assert (
                 await client.post(
-                    "/api/v1/business/scoring-submissions",
+                    "/api/v1/scoring/scoring-submissions",
                     headers={"Idempotency-Key": idem_key},
                     json=sub_body,
                 )
@@ -270,7 +270,7 @@ async def test_readiness_counts_window_boundaries_retries_reassessments_and_roll
             # Reassessment for same Application -> counts as a second submission.
             assert (
                 await client.post(
-                    "/api/v1/business/scoring-submissions",
+                    "/api/v1/scoring/scoring-submissions",
                     headers={"Idempotency-Key": str(uuid7())},
                     json=sub_body,
                 )
@@ -323,7 +323,7 @@ async def test_readiness_counts_window_boundaries_retries_reassessments_and_roll
             )
             assert (
                 await client.post(
-                    "/api/v1/business/scoring-submissions",
+                    "/api/v1/scoring/scoring-submissions",
                     headers={"Idempotency-Key": str(uuid7())},
                     json={**sub_body, "external_application_id": "APP-LIVE-V2"},
                 )

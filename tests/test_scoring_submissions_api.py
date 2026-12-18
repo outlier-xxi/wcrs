@@ -73,7 +73,7 @@ async def test_create_scoring_submission_validation_and_unavailable_db(
     ):
         # Missing Idempotency-Key header -> 422 VALIDATION_ERROR.
         missing_key = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             json=valid_body,
         )
         assert missing_key.status_code == 422
@@ -84,7 +84,7 @@ async def test_create_scoring_submission_validation_and_unavailable_db(
         # Invalid and non-v7 Idempotency-Key headers -> 422 VALIDATION_ERROR.
         for bad_key in ("not-a-uuid", str(uuid4()), ""):
             bad_hdr = await client.post(
-                "/api/v1/business/scoring-submissions",
+                "/api/v1/scoring/scoring-submissions",
                 headers={"Idempotency-Key": bad_key},
                 json=valid_body,
             )
@@ -96,7 +96,7 @@ async def test_create_scoring_submission_validation_and_unavailable_db(
         # Non-positive requested_amount -> 422 VALIDATION_ERROR with MUST_BE_POSITIVE.
         for non_positive in ("0", "0.00", "-0.00", "-50.00"):
             resp = await client.post(
-                "/api/v1/business/scoring-submissions",
+                "/api/v1/scoring/scoring-submissions",
                 headers={"Idempotency-Key": str(uuid7())},
                 json={**valid_body, "requested_amount": non_positive},
             )
@@ -134,7 +134,7 @@ async def test_create_scoring_submission_validation_and_unavailable_db(
         ]
         for payload in invalid_payloads:
             resp = await client.post(
-                "/api/v1/business/scoring-submissions",
+                "/api/v1/scoring/scoring-submissions",
                 headers={"Idempotency-Key": str(uuid7())},
                 json=payload,
             )
@@ -144,7 +144,7 @@ async def test_create_scoring_submission_validation_and_unavailable_db(
 
         # Non-EUR 3-letter currency -> 422 UNSUPPORTED_CURRENCY.
         usd_resp = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": str(uuid7())},
             json={**valid_body, "currency": "USD"},
         )
@@ -159,7 +159,7 @@ async def test_create_scoring_submission_validation_and_unavailable_db(
 
         # Valid request against unavailable DB -> 503 DATABASE_UNAVAILABLE without secrets.
         db_down = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": str(uuid7())},
             json=valid_body,
         )
@@ -199,7 +199,7 @@ async def test_live_scoring_happy_path_rejections_snapshots_and_reassessment(
     ):
         # 1. Unknown company -> 404 COMPANY_NOT_FOUND, writes nothing.
         missing_company = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": str(uuid7())},
             json={
                 "source_system": "legacy_crm",
@@ -239,7 +239,7 @@ async def test_live_scoring_happy_path_rejections_snapshots_and_reassessment(
 
         # 2. Company without effective details -> 409 COMPANY_DETAILS_MISSING, writes nothing.
         no_details = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": str(uuid7())},
             json={
                 "source_system": "legacy_crm",
@@ -280,7 +280,7 @@ async def test_live_scoring_happy_path_rejections_snapshots_and_reassessment(
 
         # Future snapshot selected implicitly -> 409 COMPANY_DETAILS_MISSING.
         only_future = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": str(uuid7())},
             json={
                 "source_system": "legacy_crm",
@@ -295,7 +295,7 @@ async def test_live_scoring_happy_path_rejections_snapshots_and_reassessment(
 
         # Future snapshot selected explicitly -> 422 COMPANY_DETAILS_NOT_EFFECTIVE.
         future_explicit = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": str(uuid7())},
             json={
                 "source_system": "legacy_crm",
@@ -312,7 +312,7 @@ async def test_live_scoring_happy_path_rejections_snapshots_and_reassessment(
         # Unknown or other-company snapshot -> 404 COMPANY_DETAILS_NOT_FOUND.
         for bad_snap in (str(uuid7()), other_snap):
             not_found_snap = await client.post(
-                "/api/v1/business/scoring-submissions",
+                "/api/v1/scoring/scoring-submissions",
                 headers={"Idempotency-Key": str(uuid7())},
                 json={
                     "source_system": "legacy_crm",
@@ -340,7 +340,7 @@ async def test_live_scoring_happy_path_rejections_snapshots_and_reassessment(
             await migrator_engine.dispose()
 
         no_model = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": str(uuid7())},
             json={
                 "source_system": "legacy_crm",
@@ -391,7 +391,7 @@ async def test_live_scoring_happy_path_rejections_snapshots_and_reassessment(
         # 3. Valid submission with automatic snapshot selection -> 201 low_risk, trimmed case-preserved ID.
         k1 = str(uuid7())
         resp1 = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": k1},
             json={
                 "source_system": "legacy_crm",
@@ -428,7 +428,7 @@ async def test_live_scoring_happy_path_rejections_snapshots_and_reassessment(
 
         # 4. Reassessment (new key, same application, explicit early_snap) -> 201 high_risk!
         resp2 = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": str(uuid7())},
             json={
                 "source_system": "legacy_crm",
@@ -450,7 +450,7 @@ async def test_live_scoring_happy_path_rejections_snapshots_and_reassessment(
 
         # 5. Same Idempotency-Key on a different source_system is independent -> 201.
         resp3 = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": k1},
             json={
                 "source_system": "manual_entry",
@@ -485,7 +485,7 @@ async def test_live_scoring_happy_path_rejections_snapshots_and_reassessment(
             ).scalar_one()
 
         non_eur_snap = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": str(uuid7())},
             json={
                 "source_system": "legacy_crm",
@@ -566,7 +566,7 @@ async def test_idempotency_replay_hash_normalization_conflict_and_application_co
         # 1. Initial submission using unformatted "1000", trimmed external ID, and omitted defaults.
         key = str(uuid7())
         first = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": key},
             json={
                 "source_system": "legacy_crm",
@@ -615,7 +615,7 @@ async def test_idempotency_replay_hash_normalization_conflict_and_application_co
         # 3. Replay with normalized money "1000.00", explicit false defaults, and explicit null company_details_id.
         # Must resolve BEFORE current snapshot/model lookup and return 200 with exact stored prediction.
         replay = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": key},
             json={
                 "source_system": "legacy_crm",
@@ -642,7 +642,7 @@ async def test_idempotency_replay_hash_normalization_conflict_and_application_co
         ]
         for override in conflicts:
             conflict_resp = await client.post(
-                "/api/v1/business/scoring-submissions",
+                "/api/v1/scoring/scoring-submissions",
                 headers={"Idempotency-Key": key},
                 json={
                     "source_system": "legacy_crm",
@@ -658,7 +658,7 @@ async def test_idempotency_replay_hash_normalization_conflict_and_application_co
 
         # 5. Fresh key for same (source_system, external_application_id) with a different company -> 409 APPLICATION_COMPANY_CONFLICT.
         company_conflict = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": str(uuid7())},
             json={
                 "source_system": "legacy_crm",
@@ -673,7 +673,7 @@ async def test_idempotency_replay_hash_normalization_conflict_and_application_co
 
         # Same external_application_id under a DIFFERENT source_system may use company_b -> 201.
         other_source = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": str(uuid7())},
             json={
                 "source_system": "new_partner_feed",
@@ -750,7 +750,7 @@ async def test_failure_persistence_replay_vs_retry_timeout_and_crash_recovery(
             "currency": "EUR",
         }
         bad_input_resp = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": k_invalid_input},
             json=invalid_payload,
         )
@@ -772,7 +772,7 @@ async def test_failure_persistence_replay_vs_retry_timeout_and_crash_recovery(
         ).json()["snapshot_id"]
 
         replayed_invalid = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": k_invalid_input},
             json=invalid_payload,
         )
@@ -804,7 +804,7 @@ async def test_failure_persistence_replay_vs_retry_timeout_and_crash_recovery(
 
         # Fresh reassessment key succeeds using pos_snap -> 201.
         reassess = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": str(uuid7())},
             json=invalid_payload,
         )
@@ -843,7 +843,7 @@ async def test_failure_persistence_replay_vs_retry_timeout_and_crash_recovery(
             "currency": "EUR",
         }
         exec_fail_resp = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": k_exec_fail},
             json=exec_fail_payload,
         )
@@ -854,7 +854,7 @@ async def test_failure_persistence_replay_vs_retry_timeout_and_crash_recovery(
         # Even after restoring healthy model, permanent failure replays without re-scoring.
         monkeypatch.undo()
         exec_replay = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": k_exec_fail},
             json=exec_fail_payload,
         )
@@ -908,7 +908,7 @@ async def test_failure_persistence_replay_vs_retry_timeout_and_crash_recovery(
             "currency": "EUR",
         }
         out_fail_resp = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": k_out_fail},
             json=out_fail_payload,
         )
@@ -916,7 +916,7 @@ async def test_failure_persistence_replay_vs_retry_timeout_and_crash_recovery(
         assert out_fail_resp.json()["error_code"] == "MODEL_OUTPUT_INVALID"
         monkeypatch.undo()
         out_replay = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": k_out_fail},
             json=out_fail_payload,
         )
@@ -950,7 +950,7 @@ async def test_failure_persistence_replay_vs_retry_timeout_and_crash_recovery(
             "currency": "EUR",
         }
         timeout_resp = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": k_timeout},
             json=timeout_payload,
         )
@@ -996,7 +996,7 @@ async def test_failure_persistence_replay_vs_retry_timeout_and_crash_recovery(
 
         # Retry after timeout -> 200 OK using ORIGINAL pos_snap (high_risk) and NEW active deployment (v2)!
         recovered = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": k_timeout},
             json=timeout_payload,
         )
@@ -1035,7 +1035,7 @@ async def test_failure_persistence_replay_vs_retry_timeout_and_crash_recovery(
             )
 
         replay_after_late_error = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": k_timeout},
             json=timeout_payload,
         )
@@ -1079,7 +1079,7 @@ async def test_failure_persistence_replay_vs_retry_timeout_and_crash_recovery(
         # Retry recovers the crashed submission against its ORIGINAL pinned snapshot (zero_snap -> MODEL_INPUT_INVALID 422),
         # proving it did NOT re-resolve to the newer positive snapshots!
         crash_retry_invalid = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": k_crash},
             json=crash_payload,
         )
@@ -1115,7 +1115,7 @@ async def test_failure_persistence_replay_vs_retry_timeout_and_crash_recovery(
             )
 
         crash_ok_retry = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": k_crash_ok},
             json=crash_ok_payload,
         )
@@ -1203,7 +1203,7 @@ async def test_concurrent_races_across_independent_connections(
 
             task_a = asyncio.create_task(
                 client_a.post(
-                    "/api/v1/business/scoring-submissions",
+                    "/api/v1/scoring/scoring-submissions",
                     headers={"Idempotency-Key": str(uuid7())},
                     json={
                         "source_system": "legacy_crm",
@@ -1216,7 +1216,7 @@ async def test_concurrent_races_across_independent_connections(
             )
             task_b = asyncio.create_task(
                 client_b.post(
-                    "/api/v1/business/scoring-submissions",
+                    "/api/v1/scoring/scoring-submissions",
                     headers={"Idempotency-Key": str(uuid7())},
                     json={
                         "source_system": "legacy_crm",
@@ -1261,7 +1261,7 @@ async def test_concurrent_races_across_independent_connections(
         shared_conflict_key = str(uuid7())
         diff_a, diff_b = await asyncio.gather(
             client_a.post(
-                "/api/v1/business/scoring-submissions",
+                "/api/v1/scoring/scoring-submissions",
                 headers={"Idempotency-Key": shared_conflict_key},
                 json={
                     "source_system": "legacy_crm",
@@ -1272,7 +1272,7 @@ async def test_concurrent_races_across_independent_connections(
                 },
             ),
             client_b.post(
-                "/api/v1/business/scoring-submissions",
+                "/api/v1/scoring/scoring-submissions",
                 headers={"Idempotency-Key": shared_conflict_key},
                 json={
                     "source_system": "legacy_crm",
@@ -1340,12 +1340,12 @@ async def test_concurrent_races_across_independent_connections(
         monkeypatch.setattr("src.api.scoring_submissions.resolve_active_deployment", _barrier_resolve_dep)
         opt_a, opt_b = await asyncio.gather(
             client_a.post(
-                "/api/v1/business/scoring-submissions",
+                "/api/v1/scoring/scoring-submissions",
                 headers={"Idempotency-Key": same_key},
                 json=same_payload,
             ),
             client_b.post(
-                "/api/v1/business/scoring-submissions",
+                "/api/v1/scoring/scoring-submissions",
                 headers={"Idempotency-Key": same_key},
                 json=same_payload,
             ),
@@ -1434,12 +1434,12 @@ async def test_concurrent_races_across_independent_connections(
 
         mix_a, mix_b = await asyncio.gather(
             client_a.post(
-                "/api/v1/business/scoring-submissions",
+                "/api/v1/scoring/scoring-submissions",
                 headers={"Idempotency-Key": mixed_key},
                 json=mixed_payload,
             ),
             client_b.post(
-                "/api/v1/business/scoring-submissions",
+                "/api/v1/scoring/scoring-submissions",
                 headers={"Idempotency-Key": mixed_key},
                 json=mixed_payload,
             ),
@@ -1466,7 +1466,7 @@ async def test_concurrent_races_across_independent_connections(
 
         # Subsequent retry still prefers the committed live success over the later error row.
         after_mixed = await client_a.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": mixed_key},
             json=mixed_payload,
         )
@@ -1494,12 +1494,12 @@ async def test_concurrent_races_across_independent_connections(
         monkeypatch.setattr("src.api.scoring_submissions.resolve_active_deployment", _fresh_barrier_dep)
         fresh_a, fresh_b = await asyncio.gather(
             client_a.post(
-                "/api/v1/business/scoring-submissions",
+                "/api/v1/scoring/scoring-submissions",
                 headers={"Idempotency-Key": fresh_same_key},
                 json=fresh_same_payload,
             ),
             client_b.post(
-                "/api/v1/business/scoring-submissions",
+                "/api/v1/scoring/scoring-submissions",
                 headers={"Idempotency-Key": fresh_same_key},
                 json=fresh_same_payload,
             ),
@@ -1587,7 +1587,7 @@ async def test_live_scoring_caps_multi_transaction_work_to_overall_http_deadline
         )
         started = time.monotonic()
         resp = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": str(uuid7())},
             json={
                 "source_system": "legacy_crm",

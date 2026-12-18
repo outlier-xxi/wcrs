@@ -260,7 +260,7 @@ async def _post_submission(
     event_prefix = "traffic_retry" if is_retry else "traffic_submission"
     try:
         response = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": idempotency_key},
             json=payload,
         )

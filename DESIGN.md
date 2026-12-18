@@ -15,11 +15,12 @@ and OpenAPI surfaces.
 
 ```mermaid
 flowchart LR
-    B["Business API (/api/v1/business)"] --> L["Live scoring (2-tx optimistic concurrency)"]
-    S["Scoring API (/api/v1/scoring)"] --> R["Raw prediction"]
+    B["Business API (/api/v1/business)"] --> H[("Append-only snapshots, submissions & results")]
+    S["Scoring API (/api/v1/scoring)"] --> L["Live scoring (2-tx optimistic concurrency)"]
+    S --> R["Raw prediction"]
     S --> M[("Model registry & deployments")]
     L --> M
-    L --> H[("Append-only snapshots, submissions & results")]
+    L --> H
     S -->|Read| H
     L --> P["HeuristicRiskModel + ModelVersionCache"]
     R --> P
@@ -45,7 +46,7 @@ flowchart LR
   `pg_advisory_xact_lock` and `expected_active_deployment_id`. Every live attempt
   resolves the active deployment from PostgreSQL (`src/db/deployments.py`) and
   caches up to 5 verified immutable versions per worker.
-- **Caller-declared `source_system`**: scopes Business API reads and
+- **Caller-declared `source_system`**: scopes Scoring API submission reads and
   idempotency keys without implementing authentication; upstream private
   networking and gateway auth are required (see [docs/operations.md](docs/operations.md)).
 - **Decoupled observability**: non-blocking Docker `fluentd` logging and pull

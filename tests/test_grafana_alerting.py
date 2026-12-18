@@ -482,7 +482,7 @@ async def test_monitor_postgres_db_read_failure_and_recovery_preserves_live_scor
                 },
             )
             sub_resp = await api_client.post(
-                "/api/v1/business/scoring-submissions",
+                "/api/v1/scoring/scoring-submissions",
                 headers={"Idempotency-Key": str(uuid7())},
                 json={
                     "source_system": "legacy_crm",

@@ -44,7 +44,7 @@ Configure the process via environment variables or an ignored `.env` file
   UTC-aware `effective_at` and positive integer `employees`; zero or negative
   `annual_revenue` is persisted (`source=internal`) and rejected at scoring time
   (`422 MODEL_INPUT_INVALID`).
-- **Idempotency**: `POST /api/v1/business/scoring-submissions` requires a client
+- **Idempotency**: `POST /api/v1/scoring/scoring-submissions` requires a client
   UUIDv7 `Idempotency-Key` scoped per `(source_system, idempotency_key)` with a
   canonical SHA-256 request hash (`409 IDEMPOTENCY_CONFLICT` on mismatch).
 
@@ -156,17 +156,22 @@ flowchart LR
 
 ## Security, source boundary, and private access
 
-- **Caller-declared `source_system`**: the Business API accepts `manual_entry`,
-  `legacy_crm`, and `new_partner_feed` in request payloads and query parameters.
-  The service implements **no authentication**; any caller can declare any
-  supported `source_system`. Source filtering scopes queries, external
-  Application IDs, and idempotency keys, and provides **no access control**.
+- **Caller-declared `source_system`**: `scoring-submissions` and
+  `scoring-results` accept `manual_entry`, `legacy_crm`, and `new_partner_feed`
+  in request payloads and query parameters. The service implements **no
+  authentication**; any caller can declare any supported `source_system`. Source
+  filtering scopes `scoring-submissions` queries, external Application IDs,
+  optional `scoring-results` filters, and idempotency keys, and provides **no
+  access control**.
 - **Private network access**: deploy all endpoints inside private VPC subnets
   behind internal load balancers or an API gateway that enforces authentication
-  and authorization upstream. Restrict `/api/v1/scoring/*` and `/metrics` to
-  internal operator and telemetry networks, while keeping an operator recovery
-  path to `/api/v1/scoring/model-deployments` reachable when `/health/ready`
-  returns `503`.
+  and authorization upstream. Restrict model management and raw prediction
+  routes (`/api/v1/scoring/models*`, `/api/v1/scoring/model-*`,
+  `/api/v1/scoring/predictions`), cross-source `/api/v1/scoring/scoring-results`,
+  and `/metrics` to internal operator and telemetry networks, while exposing
+  `/api/v1/scoring/scoring-submissions` to authorized live scoring callers and
+  keeping an operator recovery path to `/api/v1/scoring/model-deployments`
+  reachable when `/health/ready` returns `503`.
 - **Log hygiene**: structured JSON logs omit request payloads, Tax IDs, company
   names, financial figures, credentials, and raw tracebacks.
 

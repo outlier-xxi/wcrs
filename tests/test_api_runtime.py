@@ -88,7 +88,16 @@ async def test_three_separate_openapi_surfaces(
             assert all(not p.startswith(prefix) for p in operational_json["paths"])
 
         assert all(not p.startswith("/api/v1/scoring") for p in business_json["paths"])
+        assert all("scoring-" not in p for p in business_json["paths"])
         assert all(not p.startswith("/api/v1/business") for p in scoring_json["paths"])
+
+        expected_scoring_paths = {
+            "/api/v1/scoring/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions/{submission_id}",
+            "/api/v1/scoring/scoring-results",
+            "/api/v1/scoring/scoring-results/{result_id}",
+        }
+        assert expected_scoring_paths.issubset(scoring_json["paths"])
 
         business_docs = await client.get("/api/v1/business/docs")
         scoring_docs = await client.get("/api/v1/scoring/docs")
@@ -142,6 +151,15 @@ async def test_combined_openapi_surface_groups_all_apis(
             for tag in op.get("tags", [])
         }
         assert {"business", "scoring", "operational"}.issubset(tags)
+
+        for path, path_item in paths.items():
+            if "scoring-" in path:
+                assert path.startswith("/api/v1/scoring/")
+                for op in path_item.values():
+                    if isinstance(op, dict):
+                        op_tags = op.get("tags", [])
+                        assert "scoring" in op_tags
+                        assert "business" not in op_tags
 
 
 @pytest.mark.anyio

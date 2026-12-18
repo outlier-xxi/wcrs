@@ -226,7 +226,7 @@ async def test_end_to_end_http_workflow_observability_and_recovery(
             "referred_by_partner_channel": False,
         }
         sub1_resp = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": key1},
             json=sub1_body,
         )
@@ -240,7 +240,7 @@ async def test_end_to_end_http_workflow_observability_and_recovery(
 
         # 4. Idempotent replay (200) -> identical prediction, distinct X-Request-ID.
         replay_resp = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": key1},
             json=sub1_body,
         )
@@ -265,7 +265,7 @@ async def test_end_to_end_http_workflow_observability_and_recovery(
 
         key2 = str(uuid7())
         sub2_resp = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": key2},
             json=sub1_body,
         )
@@ -348,7 +348,7 @@ async def test_end_to_end_http_workflow_observability_and_recovery(
         # 9. Score new submission pinned to snap1 -> high_risk under 15% candidate.
         key3 = str(uuid7())
         sub3_resp = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": key3},
             json={
                 "source_system": "legacy_crm",
@@ -381,7 +381,7 @@ async def test_end_to_end_http_workflow_observability_and_recovery(
         # 11. Score again pinned to snap1 -> low_risk under rolled-back seeded version.
         key4 = str(uuid7())
         sub4_resp = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": key4},
             json={
                 "source_system": "legacy_crm",
@@ -400,16 +400,16 @@ async def test_end_to_end_http_workflow_observability_and_recovery(
 
         # Replay of key1 after model changes still returns sub1 unchanged.
         replay_after_resp = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": key1},
             json=sub1_body,
         )
         assert replay_after_resp.status_code == 200
         assert replay_after_resp.json() == sub1
 
-        # 12. Verify scoring history on Business API and Scoring API.
+        # 12. Verify scoring history on Scoring API.
         biz_subs = (
-            await client.get("/api/v1/business/scoring-submissions?source_system=legacy_crm")
+            await client.get("/api/v1/scoring/scoring-submissions?source_system=legacy_crm")
         ).json()["items"]
         assert len(biz_subs) == 4
         subs_by_id = {item["submission_id"]: item for item in biz_subs}
@@ -419,7 +419,7 @@ async def test_end_to_end_http_workflow_observability_and_recovery(
         assert subs_by_id[sub4["submission_id"]]["company_details_id"] == snap1_id
 
         biz_results = (
-            await client.get("/api/v1/business/scoring-results?source_system=legacy_crm")
+            await client.get("/api/v1/scoring/scoring-results?source_system=legacy_crm")
         ).json()["items"]
         scoring_results = (await client.get("/api/v1/scoring/scoring-results")).json()["items"]
         assert len(biz_results) == 4
@@ -486,7 +486,7 @@ async def test_end_to_end_http_workflow_observability_and_recovery(
                 metrics,
                 "wcrs_http_requests_total",
                 method="POST",
-                route="/api/v1/business/scoring-submissions",
+                route="/api/v1/scoring/scoring-submissions",
                 status_code="201",
             )
             == 4.0
@@ -496,7 +496,7 @@ async def test_end_to_end_http_workflow_observability_and_recovery(
                 metrics,
                 "wcrs_http_requests_total",
                 method="POST",
-                route="/api/v1/business/scoring-submissions",
+                route="/api/v1/scoring/scoring-submissions",
                 status_code="200",
             )
             == 2.0
@@ -642,11 +642,11 @@ async def test_end_to_end_http_workflow_observability_and_recovery(
 
         # Historical predictions and pinned snapshots remain identical after both recoveries.
         post_recovery_results = (
-            await client.get("/api/v1/business/scoring-results?source_system=legacy_crm")
+            await client.get("/api/v1/scoring/scoring-results?source_system=legacy_crm")
         ).json()["items"]
         assert post_recovery_results == biz_results
         post_recovery_subs = (
-            await client.get("/api/v1/business/scoring-submissions?source_system=legacy_crm")
+            await client.get("/api/v1/scoring/scoring-submissions?source_system=legacy_crm")
         ).json()["items"]
         assert post_recovery_subs == biz_subs
 
