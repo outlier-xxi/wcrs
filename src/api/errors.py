@@ -10,6 +10,7 @@ from uuid import UUID, uuid7
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.routing import Mount
@@ -483,10 +484,16 @@ def _extract_field(loc: object, err_type: str) -> str:
     return ".".join(parts)
 
 
-def _translate_validation_error(err: Mapping[str, object]) -> ErrorDetail:
+def _translate_validation_error(
+    err: Mapping[str, object],
+    *,
+    field_prefix: str = "",
+) -> ErrorDetail:
     """Map one Pydantic validation error to a safe ErrorDetail without echoing input."""
     err_type = str(err.get("type", ""))
     field = _extract_field(err.get("loc"), err_type)
+    if field_prefix:
+        field = f"{field_prefix}.{field}" if field != "request" else field_prefix
     if err_type == "greater_than":
         ctx = err.get("ctx")
         if isinstance(ctx, Mapping) and ctx.get("gt") == 0:
@@ -498,6 +505,18 @@ def _translate_validation_error(err: Mapping[str, object]) -> ErrorDetail:
             err_type, ("INVALID_VALUE", "Value is invalid.")
         )
     return ErrorDetail(field=field, code=code, message=message)
+
+
+def translate_validation_errors(
+    exc: ValidationError,
+    *,
+    field_prefix: str = "",
+) -> list[ErrorDetail]:
+    """Translate a Pydantic ValidationError into sanitized ErrorDetail entries."""
+    return [
+        _translate_validation_error(err, field_prefix=field_prefix)
+        for err in exc.errors()
+    ]
 
 
 async def _handle_validation_error(
@@ -590,4 +609,5 @@ __all__ = [
     "RequestIDMiddleware",
     "get_request_id",
     "install_error_handlers",
+    "translate_validation_errors",
 ]
