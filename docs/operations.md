@@ -122,7 +122,10 @@ VictoriaLogs expressions. Initial thresholds pending production calibration:
   monitor health alerts (`wcrs-monitor-eval-failed`,
   `wcrs-monitor-stale-or-missing`; see
   [monitor health alerts](observability.md#monitor-health-alerts)).
-- **Warning**: HTTP p95 latency > `500 ms` over `5m`.
+- **Warning**: HTTP p95 latency > `500 ms` over `5m`, or provisioned sustained
+  drift alerts (`wcrs-drift-feature-sustained` and
+  `wcrs-drift-prediction-sustained` with `for: 1m`; see
+  [drift alerts](observability.md#drift-alerts)).
 
 ## AWS deployment mapping
 
@@ -195,10 +198,52 @@ uv run python -m src.monitoring.traffic \
   emitting `traffic_phase_summary` JSON records (`successes`, `replays`,
   `errors`, `high_risk_count`, `high_risk_share`) without financial inputs.
 
+### Localhost drift alert verification exercise
+
+Use an isolated Compose stack with short monitor windows to verify collecting,
+baseline, shifted firing, and recovery clearing behavior end-to-end without
+affecting any shared environment:
+
+1. **Start Compose with short monitor settings** (ensure `MONITOR_PASSWORD` is
+   set and use a dedicated project name and non-conflicting ports when needed):
+
+   ```bash
+   COMPOSE_PROJECT_NAME=verify-drift COMPOSE_FILE=compose.yaml \
+   MONITOR_INTERVAL_SECONDS=5 MONITOR_WINDOW_HOURS=0.025 MONITOR_MIN_SAMPLES=30 \
+   docker compose up -d --build
+   ```
+
+2. **Check API and monitor availability** before generating any traffic:
+   confirm `GET /health/ready` returns `200` on `api` and `monitor`, and
+   `monitor` `/metrics` shows `wcrs_monitor_window_observations == 0`,
+   `wcrs_monitor_window_state{state="empty"} == 1`, and no automatic traffic.
+   Confirm `wcrs-drift-feature-sustained` and `wcrs-drift-prediction-sustained`
+   are `Normal` in Grafana.
+3. **Verify collecting-window guard** (`< 30` observations): run `15` baseline
+   submissions (`--phase baseline --rate 3 --duration 5 --seed 42 --dataset-path data/dataset/0.0.1/dataset.jsonl`),
+   wait `15s` (3 monitor cycles), and confirm `wcrs_monitor_window_ready == 0`,
+   `wcrs_monitor_window_state{state="collecting"} == 1`, and neither drift alert
+   triggers.
+4. **Run baseline traffic** (`--phase baseline --rate 4 --duration 100 --seed 42`)
+   across ready windows (`182`–`360` samples) and verify steady-state PSI
+   remains `< 0.05` (`share=0.0`), high-risk share change is `0.00 pp`, and no
+   false alarms fire.
+5. **Run shifted traffic** (`--phase shifted --rate 4 --duration 140 --seed 42 --shift-factor 2.5`)
+   until `wcrs-drift-feature-sustained` and `wcrs-drift-prediction-sustained`
+   both enter `Alerting` (`~120s`, accounting for `for: 1m` plus VictoriaMetrics
+   `30s` query latency offset). Open `wcrs-drift-overview` and use per-feature
+   PSI and KS statistic/p-value panels to confirm only `requested_amount` and
+   `requested_to_revenue` shifted (`p < 0.05`).
+6. **Run recovery traffic** (`--phase recovery --rate 4 --duration 160 --seed 42`)
+   until shifted observations leave the `90s` window and both alerts return to
+   `Normal` (`~110`–`121s`), then tear down the isolated stack with
+   `docker compose down -v`.
+
+See [drift alerts](observability.md#drift-alerts) for recorded run metrics and
+threshold review notes.
+
 ## Out of scope and deferred work
 
-- **Drift monitoring**: feature drift and prediction distribution change alerts
-  are deferred to a future drift monitoring specification.
 - **Automation and notifications**: automatic rollout/canary controllers and
   alert notification infrastructure (SNS, PagerDuty, Slack) are outside this
   delivery.

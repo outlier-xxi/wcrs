@@ -1,0 +1,159 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: wcrs-drift-alerts
+    folder: WCRS
+    interval: 10s
+    rules:
+      - uid: wcrs-drift-feature-sustained
+        title: WCRS Sustained Feature Drift
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: victoriametrics
+            model:
+              datasource:
+                type: prometheus
+                uid: victoriametrics
+              editorMode: code
+              expr: >
+                (
+                  (
+                    (max by (deployment_id, model_version, dataset_version) (wcrs_monitor_drifted_features_share) >= bool 0.4)
+                    + on(deployment_id, model_version, dataset_version)
+                    (max by (deployment_id, model_version, dataset_version) (wcrs_monitor_feature_psi) >= bool 0.25)
+                  ) > bool 0
+                )
+                * on(deployment_id, model_version) group_left() (max by (deployment_id, model_version) (wcrs_monitor_window_ready) == bool 1)
+                * on() (max(wcrs_monitor_evaluation_status) == bool 1)
+                * on() (
+                  (time() - max(wcrs_monitor_last_success_timestamp_seconds))
+                  <= bool (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)
+                )
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - B
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: B
+              type: threshold
+        dashboardUid: wcrs-drift-overview
+        panelId: 13
+        noDataState: OK
+        executionErrorState: Alerting
+        for: 1m
+        annotations:
+          summary: Sustained feature drift detected in ready window
+          description: >
+            A fresh, successful, ready drift-monitor window exceeded feature PSI
+            thresholds (wcrs_monitor_drifted_features_share >= 0.4 or
+            wcrs_monitor_feature_psi >= 0.25) for at least 1m. Open dashboard
+            wcrs-drift-overview and inspect per-feature PSI, KS statistic
+            (wcrs_monitor_feature_ks_statistic), and KS p-value
+            (wcrs_monitor_feature_ks_pvalue) panels across requested_amount,
+            employees, annual_revenue, revenue_per_employee, and
+            requested_to_revenue to diagnose which features shifted.
+        labels:
+          severity: warning
+          service: wcrs-monitor
+        isPaused: false
+
+      - uid: wcrs-drift-prediction-sustained
+        title: WCRS Sustained Prediction Drift
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: victoriametrics
+            model:
+              datasource:
+                type: prometheus
+                uid: victoriametrics
+              editorMode: code
+              expr: >
+                (abs(max by (deployment_id, model_version, dataset_version) (wcrs_monitor_prediction_high_risk_share_change_pp)) >= bool 10)
+                * on(deployment_id, model_version, dataset_version) (max by (deployment_id, model_version, dataset_version) (wcrs_monitor_prediction_baseline_available) == bool 1)
+                * on(deployment_id, model_version) group_left() (max by (deployment_id, model_version) (wcrs_monitor_window_ready) == bool 1)
+                * on() (max(wcrs_monitor_evaluation_status) == bool 1)
+                * on() (
+                  (time() - max(wcrs_monitor_last_success_timestamp_seconds))
+                  <= bool (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)
+                )
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - B
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: B
+              type: threshold
+        dashboardUid: wcrs-drift-overview
+        panelId: 29
+        noDataState: OK
+        executionErrorState: Alerting
+        for: 1m
+        annotations:
+          summary: Sustained prediction high-risk share drift detected
+          description: >
+            A fresh, successful, ready drift-monitor window with an available
+            offline baseline shifted by at least 10 percentage points
+            (abs(wcrs_monitor_prediction_high_risk_share_change_pp) >= 10) for
+            at least 1m. Compare live vs baseline high-risk share and inspect
+            per-feature PSI, KS statistic, and KS p-value panels on
+            wcrs-drift-overview to diagnose input feature drift vs model output
+            shift (prediction metrics are independent of repayment outcomes).
+        labels:
+          severity: warning
+          service: wcrs-monitor
+        isPaused: false
