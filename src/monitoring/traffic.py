@@ -25,6 +25,8 @@ app = typer.Typer(add_completion=False, help="Opt-in Business API traffic genera
 
 _MONEY_SCALE = Decimal("0.01")
 DEFAULT_DATASET_PATH = Path("data/dataset/0.0.1/dataset.jsonl")
+_DEFAULT_RATE = 5.0
+_DEFAULT_DURATION = 900.0
 
 
 class TrafficPhase(StrEnum):
@@ -66,8 +68,8 @@ class TrafficConfig(BaseModel):
     base_url: str = Field(default="http://127.0.0.1:8000", min_length=1)
     dataset_path: Path = DEFAULT_DATASET_PATH
     phase: PhaseSelection = "all"
-    rate: float = Field(default=2.0, gt=0)
-    duration: float = Field(default=30.0, gt=0)
+    rate: float = Field(default=_DEFAULT_RATE, gt=0)
+    duration: float = Field(default=_DEFAULT_DURATION, gt=0)
     seed: int = 42
     shift_factor: Decimal = Field(default=Decimal("2.5"), ge=Decimal("1.0"))
     retry_rate: float = Field(default=0.1, ge=0.0, le=1.0)
@@ -598,12 +600,12 @@ def main(
     ] = PhaseMode.ALL,
     rate: Annotated[
         float,
-        typer.Option(help="Submission rate in requests per second (> 0)."),
-    ] = 2.0,
+        typer.Option(help="New submissions per second (> 0)."),
+    ] = _DEFAULT_RATE,
     duration: Annotated[
         float,
         typer.Option(help="Total bounded run duration in seconds (> 0)."),
-    ] = 30.0,
+    ] = _DEFAULT_DURATION,
     seed: Annotated[
         int,
         typer.Option(help="Random seed for reproducible sampling and retries."),

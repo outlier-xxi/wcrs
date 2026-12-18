@@ -112,6 +112,29 @@ def test_load_reference_applications_and_phase_scaling(tmp_path: Path) -> None:
         load_reference_applications(tmp_path / "missing.jsonl")
 
 
+def test_default_submission_plan_repeats_sampling_and_retries(tmp_path: Path) -> None:
+    """Plan 1,500 submissions per phase with the same Companies and retries."""
+    dataset_path = _write_jsonl(tmp_path / "dataset.jsonl", SAMPLE_ROWS)
+    config = TrafficConfig(dataset_path=dataset_path)
+    applications = load_reference_applications(dataset_path)
+
+    plan = build_submission_plan(applications, config)
+
+    assert (config.rate, config.duration, config.seed) == (5.0, 900.0, 42)
+    assert (config.shift_factor, config.retry_rate) == (Decimal("2.5"), 0.1)
+    assert [(phase.phase, len(phase.items)) for phase in plan] == [
+        (TrafficPhase.BASELINE, 1500),
+        (TrafficPhase.SHIFTED, 1500),
+        (TrafficPhase.RECOVERY, 1500),
+    ]
+    baseline, shifted, recovery = plan
+    assert 0 < sum(item.retry for item in baseline.items) < len(baseline.items)
+    assert baseline.items == recovery.items
+    assert [(item.application, item.retry) for item in baseline.items] == [
+        (item.application, item.retry) for item in shifted.items
+    ]
+
+
 def test_build_submission_plan_seed_reproducibility_and_phase_mix(tmp_path: Path) -> None:
     """Repeat a seed to reproduce the exact sampled sequence and company mix across phases."""
     dataset_path = _write_jsonl(tmp_path / "dataset.jsonl", SAMPLE_ROWS)
@@ -457,11 +480,11 @@ async def test_run_traffic_transient_5xx_retry_counts_only_final_outcome(
     assert (s3.attempted, s3.successes, s3.replays, s3.errors) == (1, 0, 0, 1)
 
 
-def test_cli_parses_options_and_validates_bounds(
+def test_cli_defaults_overrides_and_bounds(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Invoke the Typer CLI with configured options and reject invalid bounds."""
+    """Use demo defaults when options are omitted and accept explicit smoke test settings."""
     dataset_path = _write_jsonl(tmp_path / "dataset.jsonl", SAMPLE_ROWS)
     seen_configs: list[TrafficConfig] = []
 
@@ -471,9 +494,25 @@ def test_cli_parses_options_and_validates_bounds(
         seen_configs.append(config)
         return TrafficRunResult(seed=config.seed, stopped_early=False, phases=[])
 
+    monkeypatch.delenv("WCRS_API_BASE_URL", raising=False)
     monkeypatch.setattr("src.monitoring.traffic.run_traffic", fake_run)
 
     runner = CliRunner()
+    default_run = runner.invoke(app, ["--dataset-path", str(dataset_path)])
+    assert default_run.exit_code == 0, default_run.output
+    assert seen_configs == [
+        TrafficConfig(
+            dataset_path=dataset_path,
+            phase="all",
+            rate=5.0,
+            duration=900.0,
+            seed=42,
+            shift_factor=Decimal("2.5"),
+            retry_rate=0.1,
+        )
+    ]
+    seen_configs.clear()
+
     result = runner.invoke(
         app,
         [
@@ -484,9 +523,9 @@ def test_cli_parses_options_and_validates_bounds(
             "--phase",
             "shifted",
             "--rate",
-            "5",
+            "2",
             "--duration",
-            "12",
+            "30",
             "--seed",
             "77",
             "--shift-factor",
@@ -501,8 +540,8 @@ def test_cli_parses_options_and_validates_bounds(
         base_url="http://127.0.0.1:8260",
         dataset_path=dataset_path,
         phase="shifted",
-        rate=5.0,
-        duration=12.0,
+        rate=2.0,
+        duration=30.0,
         seed=77,
         shift_factor=Decimal("3.0"),
         retry_rate=0.25,

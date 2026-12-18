@@ -172,81 +172,86 @@ flowchart LR
 
 ## Local traffic simulation
 
-Starting Docker Compose generates no synthetic Scoring submissions. Once the
-local stack is healthy (`/health/ready`), operators can opt in to a bounded,
-reproducible simulation with [traffic.py](../src/monitoring/traffic.py):
+Starting Docker Compose generates no synthetic Scoring submissions. Run the
+[Python CLI](../src/monitoring/traffic.py) manually once the local stack is ready.
+It defaults to 5 new submissions per second for 900 seconds, with 1,500
+submissions planned for each of the baseline, shifted, and recovery phases.
+Override `--rate`, `--duration`, or `--phase` for a shorter check or a single phase.
 
-```bash
-uv run python -m src.monitoring.traffic \
-  --base-url "http://127.0.0.1:${API_PORT:-8000}" \
-  --phase all \
-  --rate 2 \
-  --duration 30 \
-  --seed 42 \
-  --shift-factor 2.5 \
-  --retry-rate 0.1
-```
+The CLI samples `data/dataset/0.0.1/dataset.jsonl` by default. Supply
+`--dataset-path` if the Reference dataset is elsewhere. Seed 42 repeats the
+Company and Source system sequence and the retry pattern in each phase.
+Each submission has a 10% probability of a planned retry. The shifted phase
+multiplies requested amounts by 2.5 and rounds half up to cents. Baseline
+and recovery use the original amounts. Each new
+submission gets a unique external Application ID and UUIDv7 idempotency key.
+Retries reuse the payload and key, so a replay creates no duplicate success.
 
-- **Phases and scaling**: `--phase all` runs `baseline`, `shifted`, and
-  `recovery` in sequence across `--duration` using the same Company mix from
-  `data/dataset/0.0.1/dataset.jsonl` (override with `--dataset-path` or run a
-  single phase with `--phase baseline|shifted|recovery`). `baseline` and
-  `recovery` preserve each Application's `source_system` and original
-  `requested_amount`; `shifted` multiplies `requested_amount` by
-  `--shift-factor`.
-- **Reproducibility and idempotency**: repeating `--seed` reproduces the
-  sampled sequence and retry pattern while generating a unique
-  `external_application_id` and fresh UUIDv7 `Idempotency-Key` per new
-  submission. Retries reuse the original payload and key (`200 OK` replay) and
-  never create duplicate successes.
-- **Stopping and summaries**: the run stops automatically after `--duration` or
-  immediately on `Ctrl+C` (`SIGINT`) / `SIGTERM` after the in-flight request,
-  emitting `traffic_phase_summary` JSON records (`successes`, `replays`,
-  `errors`, `high_risk_count`, `high_risk_share`) without financial inputs.
+The CLI stops automatically at the end of the run. Press Ctrl+C or send
+SIGTERM to stop early and let the current submission finish. The
+`traffic_phase_summary` records report planned and attempted submissions,
+successes, replays, errors, and high-risk share without logging financial inputs.
 
 ### Localhost drift alert verification exercise
 
-Use an isolated Compose stack with short monitor windows to verify collecting,
-baseline, shifted firing, and recovery clearing behavior end-to-end without
-affecting any shared environment:
+Use an isolated Compose stack because the API persists Scoring submissions.
+Follow the [local setup](build.md) to configure credentials and prepare the
+Reference dataset.
 
-1. **Start Compose with short monitor settings** (ensure `MONITOR_PASSWORD` is
-   set and use a dedicated project name and non-conflicting ports when needed):
+1. Start Compose with a 3-minute window, 15-second evaluations, and a 200-observation
+   minimum per Model deployment. Use non-conflicting ports if another stack is running.
 
    ```bash
-   COMPOSE_PROJECT_NAME=verify-drift COMPOSE_FILE=compose.yaml \
-   MONITOR_INTERVAL_SECONDS=5 MONITOR_WINDOW_HOURS=0.025 MONITOR_MIN_SAMPLES=30 \
-   docker compose up -d --build
+   MONITOR_WINDOW_HOURS=0.05 MONITOR_INTERVAL_SECONDS=15 MONITOR_MIN_SAMPLES=200 \
+     docker compose -p verify-drift up -d --build
    ```
 
-2. **Check API and monitor availability** before generating any traffic:
-   confirm `GET /health/ready` returns `200` on `api` and `monitor`, and
-   `monitor` `/metrics` shows `wcrs_monitor_window_observations == 0`,
-   `wcrs_monitor_window_state{state="empty"} == 1`, and no automatic traffic.
-   Confirm `wcrs-drift-feature-sustained` and `wcrs-drift-prediction-sustained`
-   are `Normal` in Grafana.
-3. **Verify collecting-window guard** (`< 30` observations): run `15` baseline
-   submissions (`--phase baseline --rate 3 --duration 5 --seed 42 --dataset-path data/dataset/0.0.1/dataset.jsonl`),
-   wait `15s` (3 monitor cycles), and confirm `wcrs_monitor_window_ready == 0`,
-   `wcrs_monitor_window_state{state="collecting"} == 1`, and neither drift alert
-   triggers.
-4. **Run baseline traffic** (`--phase baseline --rate 4 --duration 100 --seed 42`)
-   across ready windows (`182`–`360` samples) and verify steady-state PSI
-   remains `< 0.05` (`share=0.0`), high-risk share change is `0.00 pp`, and no
-   false alarms fire.
-5. **Run shifted traffic** (`--phase shifted --rate 4 --duration 140 --seed 42 --shift-factor 2.5`)
-   until `wcrs-drift-feature-sustained` and `wcrs-drift-prediction-sustained`
-   both enter `Alerting` (`~120s`, accounting for `for: 1m` plus VictoriaMetrics
-   `30s` query latency offset). Open `wcrs-drift-overview` and use per-feature
-   PSI and KS statistic/p-value panels to confirm only `requested_amount` and
-   `requested_to_revenue` shifted (`p < 0.05`).
-6. **Run recovery traffic** (`--phase recovery --rate 4 --duration 160 --seed 42`)
-   until shifted observations leave the `90s` window and both alerts return to
-   `Normal` (`~110`–`121s`), then tear down the isolated stack with
-   `docker compose down -v`.
+2. Check both readiness endpoints before generating traffic. Export any
+   custom `API_PORT` and `MONITOR_PORT` values before running these commands.
+   In monitor `/metrics`, confirm the active deployment's observation count
+   is zero and `wcrs_monitor_window_state{state="empty"}` is `1`. Check that
+   `wcrs-drift-feature-sustained` and `wcrs-drift-prediction-sustained` are
+   `Normal` in Grafana.
 
-See [drift alerts](observability.md#drift-alerts) for recorded run metrics and
-threshold review notes.
+   ```bash
+   curl -fsS "http://127.0.0.1:${API_PORT:-8000}/health/ready" &&
+     curl -fsS "http://127.0.0.1:${MONITOR_PORT:-8001}/health/ready"
+   ```
+
+3. Use a smoke test to check the collecting state. It plans 60 baseline
+   submissions, below the 200-observation minimum. After an evaluation,
+   confirm `wcrs_monitor_window_ready` is `0`,
+   `wcrs_monitor_window_state{state="collecting"}` is `1`, and both alerts
+   stay `Normal`. Wait for the window to return to `empty` before the full run.
+
+   ```bash
+   uv run python -m src.monitoring.traffic --base-url "http://127.0.0.1:${API_PORT:-8000}" \
+     --phase baseline --rate 2 --duration 30
+   ```
+
+4. Start the full demo manually and keep the same Model deployment for all
+   three 5-minute phases.
+
+   ```bash
+   uv run python -m src.monitoring.traffic --base-url "http://127.0.0.1:${API_PORT:-8000}"
+   ```
+
+   Compare phase summaries with Grafana throughput, latency, HTTP errors,
+   idempotency replays, and live predictions. Track the active deployment's
+   observation count, requested-amount PSI and KS, and change in high-risk share.
+   Check for low steady-state PSI in baseline, a rise during the shift, and
+   a return toward baseline as shifted observations leave the window.
+   Compare only fresh, successful, ready windows. Record firing and recovery
+   times in [drift issue 07](agents/tasks/drift-monitoring/issues/07-verify-drift-alerts.md).
+   See the [expected observations](agents/tasks/traffic-generation/spec.md#experiment)
+   and [alert thresholds and prior results](observability.md#drift-alerts).
+
+5. To restore the standard 24-hour window and 15-minute evaluations, recreate
+   the monitor without the temporary overrides.
+
+   ```bash
+   docker compose -p verify-drift up -d monitor
+   ```
 
 ## Out of scope and deferred work
 

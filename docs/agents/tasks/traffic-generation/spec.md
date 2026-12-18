@@ -57,7 +57,7 @@ phase leaves the window. Check actual counts at evaluation time.
 
 See [issue 01](issues/01-local-demo-defaults.md) for the default changes and verification.
 
-## Try the proposed settings
+## Run the local demo
 
 Follow the [local setup](../../../build.md) and make the Reference dataset
 available in this worktree or supply `--dataset-path` to the CLI. Use an
@@ -79,4 +79,5 @@ curl -fsS http://127.0.0.1:8000/health/ready &&
 ```
 
 Run `docker compose up -d monitor` without the temporary overrides to restore
-the usual monitor settings.
+the usual monitor settings. See the [runbook](../../../operations.md#localhost-drift-alert-verification-exercise)
+for the collecting-window check and Grafana verification.
