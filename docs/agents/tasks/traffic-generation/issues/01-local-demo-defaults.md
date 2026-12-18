@@ -3,10 +3,10 @@
 Status: ready-for-agent
 Blocked by: None
 
-The [current example](../../../../operations.md#local-traffic-simulation)
-plans only 60 new Scoring submissions. An empty deployment window needs 200
-successes before the monitor can evaluate drift. Give each phase enough time
-to replace the previous observations and collect several evaluations.
+The previous CLI defaults planned 60 new Scoring submissions at two per second
+for 30 seconds. An empty deployment window needs 200 successes before the
+monitor can evaluate drift. Give each phase enough time to replace the previous
+observations and collect several evaluations.
 
 ## Acceptance criteria
 

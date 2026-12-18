@@ -9,11 +9,14 @@ Give operators a repeatable localhost exercise that demonstrates sustained drift
 
 ## Acceptance criteria
 
+The checked items cover rule provisioning and the earlier local exercise.
+
 - [x] Provision Grafana rules for sustained feature and prediction drift. Document thresholds and how long each condition must persist. Evaluate only fresh, successful, ready windows and use KS for diagnosis.
-- [x] Use the [local demo defaults](../../traffic-generation/spec.md#local-demo-defaults). Start Compose first, check API and monitor availability, then start the generator manually. Confirm that a collecting window cannot trigger drift alerts.
+- [x] Start Compose first, check API and monitor availability, then start the generator manually. Confirm that a collecting window cannot trigger drift alerts.
 - [x] Run baseline traffic through several ready windows. Record sample counts, observed PSI, drifted feature share, high-risk share change and any false alarms against the initial thresholds.
 - [x] Increase requested amounts long enough to trigger the expected alerts. Restore normal amounts and verify recovery as shifted observations leave the window. Record firing and recovery times.
 - [x] Report any recommended threshold or duration changes with the evidence from the run. Keep threshold changes subject to review.
+- [ ] Repeat live verification with the [local demo defaults](../../traffic-generation/spec.md#local-demo-defaults). Confirm that both alerts stay Normal while the window collects observations. Record phase metrics and the firing and recovery times for both alerts.
 
 ## Comments
 

@@ -62,22 +62,23 @@ See [issue 01](issues/01-local-demo-defaults.md) for the default changes and ver
 Follow the [local setup](../../../build.md) and make the Reference dataset
 available in this worktree or supply `--dataset-path` to the CLI. Use an
 isolated local stack because the API persists these Scoring submissions.
+See the [runbook](../../../operations.md#localhost-drift-alert-verification-exercise)
+for port conflicts, the collecting-window check, and Grafana verification.
 
 ```bash
 MONITOR_WINDOW_HOURS=0.05 MONITOR_INTERVAL_SECONDS=15 MONITOR_MIN_SAMPLES=200 \
-  docker compose up -d --build
+  docker compose -p verify-drift up -d --build
 ```
 
-Once the API and monitor are ready, run the exercise manually. These commands
-use the default host ports. Press Ctrl+C to stop early.
+Export any custom `API_PORT` and `MONITOR_PORT` values before running the
+exercise manually. Press Ctrl+C to stop early.
 
 ```bash
-curl -fsS http://127.0.0.1:8000/health/ready &&
-  curl -fsS http://127.0.0.1:8001/health/ready &&
-  uv run python -m src.monitoring.traffic --base-url http://127.0.0.1:8000 \
+curl -fsS "http://127.0.0.1:${API_PORT:-8000}/health/ready" &&
+  curl -fsS "http://127.0.0.1:${MONITOR_PORT:-8001}/health/ready" &&
+  uv run python -m src.monitoring.traffic --base-url "http://127.0.0.1:${API_PORT:-8000}" \
     --phase all --rate 5 --duration 900 --seed 42 --shift-factor 2.5 --retry-rate 0.1
 ```
 
-Run `docker compose up -d monitor` without the temporary overrides to restore
-the usual monitor settings. See the [runbook](../../../operations.md#localhost-drift-alert-verification-exercise)
-for the collecting-window check and Grafana verification.
+Run `docker compose -p verify-drift up -d monitor` without the temporary
+overrides to restore the usual monitor settings.
