@@ -1,6 +1,5 @@
 """Scoring API schemas and PostgreSQL persistence for the model registry."""
 
-import asyncio
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -9,9 +8,10 @@ from uuid import UUID
 import sqlalchemy as sa
 from fastapi import Request
 from pydantic import BaseModel, ConfigDict, StringConstraints
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from src.api.db import db_connection, is_unique_violation
 from src.api.errors import ApiError, ErrorCode, translate_validation_errors
 from src.api.pagination import (
     Page,
@@ -22,6 +22,7 @@ from src.api.pagination import (
 )
 from src.api.schemas import StrictRequestModel
 from src.common.log import logger
+from src.common.settings import Settings
 from src.db.models import Model, ModelVersion
 from src.scoring.contracts import RiskModel
 from src.scoring.registry import (
@@ -84,11 +85,6 @@ class ModelVersionResponse(BaseModel):
     created_at: datetime
 
 
-def _is_unique_violation(exc: IntegrityError) -> bool:
-    """Return whether an IntegrityError represents PostgreSQL SQLSTATE 23505."""
-    return getattr(exc.orig, "sqlstate", None) == "23505"
-
-
 def _row_to_model_response(row: Mapping[str, Any]) -> ModelResponse:
     """Build a ModelResponse from a database row mapping."""
     created_at = row["created_at"]
@@ -117,11 +113,6 @@ def _row_to_model_version_response(row: Mapping[str, Any]) -> ModelVersionRespon
         artifact_hash=bytes(row["artifact_hash"]).hex(),
         created_at=created_at.astimezone(UTC),
     )
-
-
-def _engine_and_timeout(request: Request) -> tuple[AsyncEngine, float]:
-    """Return the app database engine and HTTP timeout budget."""
-    return request.app.state.db_engine, request.app.state.settings.http_timeout
 
 
 def load_model_version(version: ModelVersion | Mapping[str, Any]) -> RiskModel:
@@ -165,21 +156,20 @@ async def register_model(
     payload: CreateModelRequest,
 ) -> ModelResponse:
     """Insert a new model into PostgreSQL, rejecting duplicate names."""
-    engine, timeout = _engine_and_timeout(request)
+    engine: AsyncEngine = request.app.state.db_engine
+    settings: Settings = request.app.state.settings
     stmt = (
         sa.insert(Model)
         .values(name=payload.name, family=payload.family)
         .returning(Model.uuid, Model.name, Model.family, Model.created_at)
     )
     try:
-        async with asyncio.timeout(timeout), engine.begin() as conn:
+        async with db_connection(engine, settings, transactional=True) as conn:
             row = (await conn.execute(stmt)).mappings().one()
     except IntegrityError as exc:
-        if _is_unique_violation(exc):
+        if is_unique_violation(exc):
             raise ApiError(ErrorCode.MODEL_ALREADY_EXISTS) from None
         raise
-    except (OperationalError, TimeoutError, OSError):
-        raise ApiError(ErrorCode.DATABASE_UNAVAILABLE) from None
     return _row_to_model_response(row)
 
 
@@ -188,7 +178,8 @@ async def list_models(
     pagination: PaginationParams,
 ) -> Page[ModelResponse]:
     """List registered models using deterministic descending keyset pagination."""
-    engine, timeout = _engine_and_timeout(request)
+    engine: AsyncEngine = request.app.state.db_engine
+    settings: Settings = request.app.state.settings
     models = Model.__table__
     query = sa.select(
         models.c.id,
@@ -206,11 +197,8 @@ async def list_models(
     query = query.order_by(models.c.created_at.desc(), models.c.id.desc()).limit(
         pagination.limit + 1
     )
-    try:
-        async with asyncio.timeout(timeout), engine.connect() as conn:
-            rows = (await conn.execute(query)).mappings().all()
-    except (OperationalError, TimeoutError, OSError):
-        raise ApiError(ErrorCode.DATABASE_UNAVAILABLE) from None
+    async with db_connection(engine, settings) as conn:
+        rows = (await conn.execute(query)).mappings().all()
     return build_page(
         rows,
         limit=pagination.limit,
@@ -221,18 +209,16 @@ async def list_models(
 
 async def get_model(request: Request, model_id: UUID) -> ModelResponse:
     """Retrieve a single registered model by its public UUID."""
-    engine, timeout = _engine_and_timeout(request)
+    engine: AsyncEngine = request.app.state.db_engine
+    settings: Settings = request.app.state.settings
     query = sa.select(
         Model.uuid,
         Model.name,
         Model.family,
         Model.created_at,
     ).where(Model.uuid == model_id)
-    try:
-        async with asyncio.timeout(timeout), engine.connect() as conn:
-            row = (await conn.execute(query)).mappings().one_or_none()
-    except (OperationalError, TimeoutError, OSError):
-        raise ApiError(ErrorCode.DATABASE_UNAVAILABLE) from None
+    async with db_connection(engine, settings) as conn:
+        row = (await conn.execute(query)).mappings().one_or_none()
     if row is None:
         raise ApiError(ErrorCode.MODEL_NOT_FOUND)
     return _row_to_model_response(row)
@@ -260,45 +246,43 @@ async def register_model_version(
             ),
         ) from None
 
-    engine, timeout = _engine_and_timeout(request)
+    engine: AsyncEngine = request.app.state.db_engine
+    settings: Settings = request.app.state.settings
     model_lookup = sa.select(Model.id, Model.uuid, Model.family).where(
         Model.uuid == payload.model_id
     )
-    try:
-        async with asyncio.timeout(timeout), engine.begin() as conn:
-            model_row = (await conn.execute(model_lookup)).mappings().one_or_none()
-            if model_row is None:
-                raise ApiError(ErrorCode.MODEL_NOT_FOUND)
-            if model_row["family"] != impl_spec.family:
-                raise ApiError(ErrorCode.UNSUPPORTED_MODEL_IMPLEMENTATION)
+    async with db_connection(engine, settings, transactional=True) as conn:
+        model_row = (await conn.execute(model_lookup)).mappings().one_or_none()
+        if model_row is None:
+            raise ApiError(ErrorCode.MODEL_NOT_FOUND)
+        if model_row["family"] != impl_spec.family:
+            raise ApiError(ErrorCode.UNSUPPORTED_MODEL_IMPLEMENTATION)
 
-            insert_stmt = (
-                sa.insert(ModelVersion)
-                .values(
-                    model_id=model_row["id"],
-                    implementation=impl_spec.qualified_name,
-                    code_version=impl_spec.code_version,
-                    params=serialized_params,
-                    artifact_uri=None,
-                    artifact_hash=artifact_hash,
-                    artifact_format="json",
-                    training_dataset_version=payload.training_dataset_version,
-                )
-                .returning(
-                    ModelVersion.version,
-                    ModelVersion.implementation,
-                    ModelVersion.code_version,
-                    ModelVersion.training_dataset_version,
-                    ModelVersion.params,
-                    ModelVersion.artifact_format,
-                    ModelVersion.artifact_uri,
-                    ModelVersion.artifact_hash,
-                    ModelVersion.created_at,
-                )
+        insert_stmt = (
+            sa.insert(ModelVersion)
+            .values(
+                model_id=model_row["id"],
+                implementation=impl_spec.qualified_name,
+                code_version=impl_spec.code_version,
+                params=serialized_params,
+                artifact_uri=None,
+                artifact_hash=artifact_hash,
+                artifact_format="json",
+                training_dataset_version=payload.training_dataset_version,
             )
-            inserted = (await conn.execute(insert_stmt)).mappings().one()
-    except (OperationalError, TimeoutError, OSError):
-        raise ApiError(ErrorCode.DATABASE_UNAVAILABLE) from None
+            .returning(
+                ModelVersion.version,
+                ModelVersion.implementation,
+                ModelVersion.code_version,
+                ModelVersion.training_dataset_version,
+                ModelVersion.params,
+                ModelVersion.artifact_format,
+                ModelVersion.artifact_uri,
+                ModelVersion.artifact_hash,
+                ModelVersion.created_at,
+            )
+        )
+        inserted = (await conn.execute(insert_stmt)).mappings().one()
 
     logger.info(
         "model_version_registered",
@@ -336,7 +320,8 @@ async def list_model_versions(
     model_id: UUID | None = None,
 ) -> Page[ModelVersionResponse]:
     """List model versions with cursor pagination and optional model UUID filtering."""
-    engine, timeout = _engine_and_timeout(request)
+    engine: AsyncEngine = request.app.state.db_engine
+    settings: Settings = request.app.state.settings
     versions = ModelVersion.__table__
     models = Model.__table__
     query = _model_versions_select()
@@ -351,11 +336,8 @@ async def list_model_versions(
     query = query.order_by(versions.c.created_at.desc(), versions.c.id.desc()).limit(
         pagination.limit + 1
     )
-    try:
-        async with asyncio.timeout(timeout), engine.connect() as conn:
-            rows = (await conn.execute(query)).mappings().all()
-    except (OperationalError, TimeoutError, OSError):
-        raise ApiError(ErrorCode.DATABASE_UNAVAILABLE) from None
+    async with db_connection(engine, settings) as conn:
+        rows = (await conn.execute(query)).mappings().all()
     return build_page(
         rows,
         limit=pagination.limit,
@@ -369,14 +351,12 @@ async def get_model_version(
     version_id: UUID,
 ) -> ModelVersionResponse:
     """Retrieve a single registered model version by its public UUID."""
-    engine, timeout = _engine_and_timeout(request)
+    engine: AsyncEngine = request.app.state.db_engine
+    settings: Settings = request.app.state.settings
     versions = ModelVersion.__table__
     query = _model_versions_select().where(versions.c.version == version_id)
-    try:
-        async with asyncio.timeout(timeout), engine.connect() as conn:
-            row = (await conn.execute(query)).mappings().one_or_none()
-    except (OperationalError, TimeoutError, OSError):
-        raise ApiError(ErrorCode.DATABASE_UNAVAILABLE) from None
+    async with db_connection(engine, settings) as conn:
+        row = (await conn.execute(query)).mappings().one_or_none()
     if row is None:
         raise ApiError(ErrorCode.MODEL_VERSION_NOT_FOUND)
     return _row_to_model_version_response(row)

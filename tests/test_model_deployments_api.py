@@ -231,12 +231,30 @@ async def test_deployment_reads_pagination_filters_and_empty_state(
             str(dep1)
         ]
 
-        # Naive datetime and empty filter results
-        naive_resp = await client.get(
-            "/api/v1/scoring/model-deployments?deployed_from=2026-06-01T10:00:00"
+        # Naive datetime, inverted range, and empty filter results
+        for param_name in ("deployed_from", "deployed_to"):
+            naive_resp = await client.get(
+                f"/api/v1/scoring/model-deployments?{param_name}=2026-06-01T10:00:00"
+            )
+            assert naive_resp.status_code == 422
+            assert naive_resp.json()["error_code"] == "VALIDATION_ERROR"
+
+        inverted_range = await client.get(
+            "/api/v1/scoring/model-deployments",
+            params={
+                "deployed_from": "2026-06-02T00:00:00Z",
+                "deployed_to": "2026-06-01T00:00:00Z",
+            },
         )
-        assert naive_resp.status_code == 422
-        assert naive_resp.json()["error_code"] == "VALIDATION_ERROR"
+        assert inverted_range.status_code == 422
+        assert inverted_range.json()["error_code"] == "VALIDATION_ERROR"
+        assert inverted_range.json()["details"] == [
+            {
+                "field": "deployed_from",
+                "code": "INVALID_RANGE",
+                "message": "deployed_from must be less than or equal to deployed_to.",
+            }
+        ]
 
         empty_resp = await client.get(
             f"/api/v1/scoring/model-deployments?model_version={uuid4()}"

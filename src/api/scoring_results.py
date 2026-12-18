@@ -11,8 +11,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from src.api.companies import UtcDatetime, db_connection
-from src.api.company_details import UtcAwareDatetime
+from src.api.db import db_connection
 from src.api.errors import ERROR_CATALOGUE, ApiError, ErrorCode
 from src.api.pagination import (
     Page,
@@ -23,7 +22,7 @@ from src.api.pagination import (
     encode_keyset_cursor,
     validate_date_range,
 )
-from src.api.scoring_submissions import SourceSystem
+from src.api.schemas import SourceSystem, UtcAwareDatetime, UtcDatetime
 from src.common.settings import Settings
 from src.db.models import (
     ModelDeployment,

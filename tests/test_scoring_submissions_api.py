@@ -1507,3 +1507,98 @@ async def test_concurrent_races_across_independent_connections(
         monkeypatch.undo()
         assert sorted([fresh_a.status_code, fresh_b.status_code]) in ([200, 201], [200, 200])
         assert fresh_a.json() == fresh_b.json()
+
+
+@pytest.mark.skipif(
+    os.environ.get("WCRS_TEST_POSTGRES") != "1",
+    reason="Requires a PostgreSQL 18 test database",
+)
+@pytest.mark.anyio
+async def test_live_scoring_caps_multi_transaction_work_to_overall_http_deadline(
+    isolated_postgres_database: sa.URL,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cap multi-transaction live scoring to one overall http_timeout budget."""
+    import time
+
+    from src.api import company_details as company_details_mod
+    from src.api.deployments import resolve_active_deployment
+
+    setup_app = create_app(_isolated_settings(isolated_postgres_database))
+    async with (
+        setup_app.router.lifespan_context(setup_app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=setup_app),
+            base_url="http://testserver",
+        ) as setup_client,
+    ):
+        company = (
+            await setup_client.post(
+                "/api/v1/business/companies",
+                json={
+                    "tax_id": "B88009911",
+                    "name": "Deadline Cap SL",
+                    "ine_community_code": "13",
+                    "nace_code": "K",
+                },
+            )
+        ).json()
+        await setup_client.post(
+            f"/api/v1/business/companies/{company['company_id']}/details",
+            json={
+                "effective_at": "2025-01-01T00:00:00Z",
+                "employees": 20,
+                "annual_revenue": "1000000.00",
+                "currency": "EUR",
+            },
+        )
+
+    tight_app = create_app(
+        _isolated_settings(isolated_postgres_database, http_timeout=0.16)
+    )
+    orig_resolve_cd = company_details_mod.resolve_company_details
+
+    async def _slow_tx1_resolve_cd(
+        conn: object, *args: object, **kwargs: object
+    ) -> object:
+        await conn.execute(sa.select(sa.func.pg_sleep(0.09)))  # type: ignore[attr-defined]
+        return await orig_resolve_cd(conn, *args, **kwargs)  # type: ignore[arg-type]
+
+    async def _slow_tx2_resolve_dep(
+        conn: object, cache: object, **kwargs: object
+    ) -> object:
+        await conn.execute(sa.select(sa.func.pg_sleep(0.10)))  # type: ignore[attr-defined]
+        return await resolve_active_deployment(conn, cache, **kwargs)  # type: ignore[arg-type]
+
+    async with (
+        tight_app.router.lifespan_context(tight_app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=tight_app),
+            base_url="http://testserver",
+        ) as client,
+    ):
+        monkeypatch.setattr(
+            "src.api.scoring_submissions.resolve_company_details",
+            _slow_tx1_resolve_cd,
+        )
+        monkeypatch.setattr(
+            "src.api.scoring_submissions.resolve_active_deployment",
+            _slow_tx2_resolve_dep,
+        )
+        started = time.monotonic()
+        resp = await client.post(
+            "/api/v1/business/scoring-submissions",
+            headers={"Idempotency-Key": str(uuid7())},
+            json={
+                "source_system": "legacy_crm",
+                "external_application_id": "APP-DEADLINE-CAP",
+                "company_id": company["company_id"],
+                "requested_amount": "50000.00",
+                "currency": "EUR",
+            },
+        )
+        elapsed = time.monotonic() - started
+
+    assert resp.status_code == 503
+    assert resp.json()["error_code"] == "DATABASE_UNAVAILABLE"
+    assert elapsed < 0.25
