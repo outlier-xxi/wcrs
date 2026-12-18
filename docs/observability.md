@@ -130,8 +130,7 @@ Grafana provisions sustained drift rules on startup from
   `noDataState: OK` guarantees `empty`, `collecting`, failed, stale, or
   baseline-unavailable windows never fire drift alerts.
 - **Persistence (`for: 1m`)**: conditions must hold across 6 consecutive `10s`
-  Grafana evaluations (12 monitor cycles at a `5s` local interval) before
-  firing.
+  Grafana evaluations before firing.
 - **KS diagnosis**: when either drift alert fires, open
   [drift-overview.json](../docker/grafana/dashboards/drift-overview.json)
   (`wcrs-drift-overview`) and inspect per-feature PSI (`wcrs_monitor_feature_psi`),
@@ -143,10 +142,11 @@ Grafana provisions sustained drift rules on startup from
 
 ### Local verification run evidence
 
-Measured in an isolated local Compose stack (`MONITOR_INTERVAL_SECONDS=5`,
+An earlier exercise used an isolated local Compose stack (`MONITOR_INTERVAL_SECONDS=5`,
 `MONITOR_WINDOW_HOURS=0.025` [`90s`], `MONITOR_MIN_SAMPLES=30`, traffic rate
-`4 req/s`, `seed=42`, `shift_factor=2.5`, `retry_rate=0.1`) using
-[operations](operations.md#localhost-drift-alert-verification-exercise):
+`4 req/s`, `seed=42`, `shift_factor=2.5`, `retry_rate=0.1`). The
+[current exercise](operations.md#localhost-drift-alert-verification-exercise)
+uses a 3-minute window with 15-second evaluations and a 200-observation minimum.
 
 | Phase | Observations | Drifted Share | Feature PSI Range | KS Stat / p-value Highlights | High-Risk Change (pp) | Alert Transitions |
 | --- | --- | --- | --- | --- | --- | --- |

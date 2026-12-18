@@ -969,9 +969,9 @@ def test_docs_cover_drift_alerts_ks_diagnosis_and_verification_exercise() -> Non
     assert "subject to review" in obs_content.lower()
     assert "/home/" not in obs_content
 
-    assert "MONITOR_INTERVAL_SECONDS=5" in ops_content
-    assert "MONITOR_WINDOW_HOURS=0.025" in ops_content
-    assert "MONITOR_MIN_SAMPLES=30" in ops_content
+    assert "MONITOR_INTERVAL_SECONDS=15" in ops_content
+    assert "MONITOR_WINDOW_HOURS=0.05" in ops_content
+    assert "MONITOR_MIN_SAMPLES=200" in ops_content
     assert "data/dataset/0.0.1/dataset.jsonl" in ops_content
     assert "collecting" in ops_content.lower()
     assert "wcrs-drift-feature-sustained" in ops_content
