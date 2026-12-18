@@ -35,5 +35,19 @@ services:
 
   grafana:
     restart: always
+    environment:
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3000}
     ports: !override
       - "0.0.0.0:${GRAFANA_PORT:-13000}:3000"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: always
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      api:
+        condition: service_healthy
+      grafana:
+        condition: service_healthy
