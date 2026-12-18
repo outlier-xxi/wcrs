@@ -178,6 +178,23 @@ def test_service_section_covers_required_panels_and_datasources() -> None:
     assert "wcrs_inference_queue_duration_seconds" not in joined
 
 
+def test_service_distinguishes_idle_traffic_from_missing_scrapes() -> None:
+    """Only show current traffic when the API is observable."""
+    panels = {p["id"]: p for p in _section_panels("Service")}
+    for panel_id in (201, 202, 203, 204, 211):
+        panel = panels[panel_id]
+        query = _panel_queries([panel])[0]["spec"]
+        assert query["instant"] and not query["range"]
+        assert 'up{job="wcrs-api"}' in query["expr"]
+        assert panel["vizConfig"]["spec"]["fieldConfig"]["defaults"].get("noValue") != "0"
+
+    for panel_id in (201, 202, 205, 209):
+        query = _panel_queries([panels[panel_id]])[0]["spec"]
+        assert 'route!~"/metrics|/health/.*"' in query["expr"]
+    for panel_id in (203, 204, 206, 207, 208):
+        assert all("route!~" not in expr for expr in _all_exprs(_panel_queries([panels[panel_id]])))
+
+
 def test_scoring_section_covers_required_panels_and_exclusions() -> None:
     """Validate Scoring metrics, source volumes, and selected-range summaries."""
     queries = _panel_queries(_section_panels("Scoring"))
@@ -221,12 +238,16 @@ def test_scoring_section_covers_required_panels_and_exclusions() -> None:
         if panel["vizConfig"]["group"] == "stat"
     }
     assert set(summary_panels) == {
-        "Live predictions", "High-risk share", "Scoring errors", "Idempotent replays",
+        "Predictions", "High-risk share", "Scoring errors", "Replays",
     }
     for panel in summary_panels.values():
         query = _panel_queries([panel])[0]["spec"]
         assert query["instant"] is True
         assert "$__range" in query["expr"]
+        defaults = panel["vizConfig"]["spec"]["fieldConfig"]["defaults"]
+        assert defaults["noValue"] == "No API data"
+    share = summary_panels["High-risk share"]
+    assert 'max_over_time(up{job="wcrs-api"}[$__range])' in _panel_queries([share])[0]["spec"]["expr"]
     error_count = _panel_queries([summary_panels["Scoring errors"]])[0]["spec"]["expr"]
     assert 'or on() (0 * (max(max_over_time(up{job="wcrs-api"}[$__range])) == 1))' in error_count
 
@@ -254,8 +275,8 @@ def test_drift_section_covers_readiness_states_and_monitor_health() -> None:
     assert "wcrs_monitor_psi_warning_threshold" in joined
     assert "wcrs_monitor_psi_high_threshold" in joined
     visible_panels = {panel["id"]: panel for panel in _section_panels("Drift", include_collapsed=False)}
-    assert visible_panels[1]["title"] == "Monitor evaluation"
-    assert visible_panels[2]["title"] == "Last successful evaluation"
+    assert visible_panels[1]["title"] == "Monitor"
+    assert visible_panels[2]["title"] == "Last success"
     share_panel = visible_panels[13]
     assert share_panel["title"] == "Drifted feature share"
     assert share_panel["vizConfig"]["group"] == "timeseries"
@@ -298,6 +319,37 @@ def test_drift_section_covers_readiness_states_and_monitor_health() -> None:
         for query in queries
         if query["datasource"]["name"] == "victorialogs"
     )
+
+
+def test_drift_summary_requires_a_fresh_window_and_matches_alert_limits() -> None:
+    """Keep the current snapshot separate from the historical chart values."""
+    panels = {p["id"]: p for p in _section_panels("Drift", include_collapsed=False)}
+    monitor = panels[1]
+    states = monitor["vizConfig"]["spec"]["fieldConfig"]["defaults"]["mappings"][0]["options"]
+    assert {"Healthy", "Failed", "Stale", "Starting", "Down"} <= {
+        state["text"] for state in states.values()
+    }
+    for panel_id in (1, 5, 6, 32, 33):
+        for query in _panel_queries([panels[panel_id]]):
+            spec = query["spec"]
+            assert spec["instant"] and not spec["range"]
+            assert 'up{job="wcrs-monitor"}' in spec["expr"]
+            assert "wcrs_monitor_evaluation_status" in spec["expr"]
+            assert "wcrs_monitor_last_success_timestamp_seconds" in spec["expr"]
+            assert "2 * max(wcrs_monitor_evaluation_interval_seconds) + 30" in spec["expr"]
+
+    feature = _panel_queries([panels[32]])[0]["spec"]["expr"]
+    assert "wcrs_monitor_feature_psi" in feature
+    assert "wcrs_monitor_psi_high_threshold" in feature
+    assert "wcrs_monitor_drifted_features_share" in feature and ">= bool 0.4" in feature
+    assert "wcrs_monitor_window_ready == 1" in feature
+
+    gap = _panel_queries([panels[33]])[0]["spec"]["expr"]
+    assert gap == _panel_queries([panels[29]])[0]["spec"]["expr"]
+    assert "wcrs_monitor_window_ready == 1" in gap
+    assert "wcrs_monitor_prediction_baseline_available == 1" in gap
+    chart = panels[29]["vizConfig"]["spec"]["fieldConfig"]["defaults"]
+    assert [step["value"] for step in chart["thresholds"]["steps"]] == [None, -10, 10]
 
 
 def test_observability_docs_cover_dashboards_and_initial_alert_conditions() -> None:
