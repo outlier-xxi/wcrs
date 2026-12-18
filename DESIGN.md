@@ -1,67 +1,89 @@
-# Design
+# Working Capital Risk Scoring
 
-Architecture and design summary for the Working Capital Risk Scoring service.
-See [GLOSSARY.md](GLOSSARY.md) for domain terms,
-[spec.md](docs/agents/tasks/service-api/spec.md) for the v1 API contract, and
-[docs/adr/](docs/adr/0001-record-model-deployments.md) for architecture
-decisions.
+- FastAPI returns a risk label for each assessment. Risk score is supported but not used right now.
+- The lending system owns applications and lending decisions, out of the solution scope. We suggest that `external_application_id` is uniq in the lending system.
+- Model registry and model deployment versioning are implemented in PG.
+- Drift monitoring is implemented using a standalone read-only FastAPI service that periodically queries PostgreSQL, computes feature drift (NumPy PSI and SciPy KS test) and prediction drift (high-risk share shift against offline baselines), and exposes Prometheus metrics to VictoriaMetrics and Grafana.
+- Reference dataset 0.0.1 was created from cleaned data.
+- 2 notes categories were added to submission form.
+- We use scoring_submissions instead of applications, for simplicity.
+- Alembic migrations fill with seed data these tables: companies, company_details, regions, sectors
+- Traffic generator is implemented to check drift monitoring.
 
-## Architecture
 
-One async FastAPI service runs under a single Granian ASGI worker per container
-and scales horizontally by adding containers. Business, Scoring, and Operational
-APIs share one process and PostgreSQL 18 schema while exposing separate routers
-and OpenAPI surfaces.
+- Results of [Data analysis](docs/data-analysis.md)
+- [Contracts](docs/contracts.md)
+
+
+## Live scoring
+
+```mermaid
+sequenceDiagram
+    participant L as Lending system
+    participant A as FastAPI
+    participant P as PostgreSQL
+    L->>A: HTTP scoring request
+    A->>P: Commit submission with snapshot ID
+    A->>P: Read active model deployment
+    A->>A: Run heuristic
+    A->>P: Save result with model deployment ID
+    A-->>L: Return risk label
+```
+
+The API requires a positive EUR amount and rejects nonpositive revenue at
+scoring time. Committing the submission before inference preserves the
+financial snapshot across crashes. Each attempt uses the current deployment.
+PostgreSQL permits one live success per submission, so retries with the same
+source, key and payload return that success. Reassessment requires a new key.
+
+Running the heuristic inline avoids a queue. A slow model blocks the worker,
+so a heavier replacement would need isolated execution.
+
+## Model changes
 
 ```mermaid
 flowchart LR
-    B["Business API (/api/v1/business)"] --> H[("Append-only snapshots, submissions & results")]
-    S["Scoring API (/api/v1/scoring)"] --> L["Live scoring (2-tx optimistic concurrency)"]
-    S --> R["Raw prediction"]
-    S --> M[("Model registry & deployments")]
-    L --> M
-    L --> H
-    S -->|Read| H
-    L --> P["HeuristicRiskModel + ModelVersionCache"]
-    R --> P
-    O["Operational API (/health/live, /health/ready, /metrics)"] --> P
-    O -->|"/metrics"| VM["VictoriaMetrics"]
-    L & S & O -->|"stdout JSON (async fluentd)"| FB["Fluent Bit"] --> VL["VictoriaLogs"]
-    VM & VL --> GF["Grafana"]
+    V[Register immutable version] --> T[Test raw predictions]
+    T --> C{Hash, smoke test and expected deployment pass?}
+    C -->|Yes| D[Append deployment]
+    C -->|No| K[Keep current model]
 ```
 
-## Tradeoffs
+For new thresholds, register updated parameters and rebuild the prediction baseline.
+For a new formula, ship compatible code to every replica before activation.
+Roll back by deploying the previous version again. Historical results retain
+their original deployment IDs.
 
-- **Single worker + synchronous heuristic**: avoids Python multiprocessing
-  overhead and an inference queue (`wcrs_inference_queue_duration_seconds` is
-  omitted), while accepting that a slow synchronous `predict()` blocks the
-  worker event loop until it returns (`MODEL_TIMEOUT` discards late results).
-- **Two-transaction live scoring**: [ADR 0002](docs/adr/0002-retry-scoring-submissions.md)
-  commits `scoring_submissions` with its pinned `company_details_id` before
-  model execution, then enforces at most one live `success` per submission via
-  PostgreSQL partial unique index `uq_live_success`. Retries return committed
-  successes without re-scoring.
-- **Append-only deployments and advisory lock**: [ADR 0001](docs/adr/0001-record-model-deployments.md)
-  treats deployments and rollbacks as new `model_deployments` rows serialized by
-  `pg_advisory_xact_lock` and `expected_active_deployment_id`. Every live attempt
-  resolves the active deployment from PostgreSQL (`src/db/deployments.py`) and
-  caches up to 5 verified immutable versions per worker.
-- **Caller-declared `source_system`**: scopes Scoring API submission reads and
-  idempotency keys without implementing authentication; upstream private
-  networking and gateway auth are required (see [docs/operations.md](docs/operations.md)).
-- **Decoupled observability**: non-blocking Docker `fluentd` logging and pull
-  `/metrics` keep live scoring independent of monitoring outages.
+## Deployment and monitoring
 
-## Deployment and operations
+Tracking errors, latency and readiness in Grafana. Every 15 minutes the monitor compares the last 24 hours of
+live inputs and high-risk share against their respective
+baselines. 
 
-- Local build, Compose stack, migrations, and test execution: [docs/build.md](docs/build.md)
-- Runtime timeouts, rollout, recovery, AWS mapping, and security boundaries: [docs/operations.md](docs/operations.md)
-- Dashboards and initial alert queries: [docs/observability.md](docs/observability.md)
+```mermaid
+flowchart LR
+    PG["PostgreSQL (read-only)"] -->|"Every 15m: 24h live window"| R{"Window ready? (>= 200 samples)"}
+    PR["Reference profiles & baselines"] --> F
+    PR --> P
+    subgraph Monitor["Drift monitor (FastAPI)"]
+        R -->|"No (readiness only)"| M["Prometheus /metrics"]
+        R -->|Yes| F["Feature drift (PSI, KS)"]
+        R -->|Yes| P["Prediction drift (high-risk share)"]
+        F --> M
+        P --> M
+    end
+    M -->|"Scrape"| VM["VictoriaMetrics"]
+    VM --> GF["Grafana dashboards & alerts"]
+```
 
-## Deferred and out of scope
+- [operations runbook](docs/operations.md)
+- [monitoring thresholds](docs/observability.md)
 
-- **Drift monitoring**: feature drift and prediction distribution change alerts
-  are deferred to a future drift monitoring specification.
-- **Rollout and notification infrastructure**: automated canary/rollout
-  controllers and alert notification delivery (SNS, PagerDuty, Slack) are
-  outside this delivery.
+## TODO
+
+What's left
+
+- Check model deployments
+- Design, outline canary and shadowing. `execution_mode` is already implemented in `submission_results`.
+- Check alert notifications
+- Design and simulate repayments to scoring results to measure defaults by risk label
