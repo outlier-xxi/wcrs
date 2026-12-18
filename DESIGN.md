@@ -88,3 +88,4 @@ What's left
 - Check alert notifications
 - Check alerts for rush review flag in submission, when scoring failed.
 - Design and simulate repayments to scoring results to measure defaults by risk label
+- Lock dependency versions in pyproject.toml using exact number versions or just major numbers.
