@@ -3,7 +3,7 @@ apiVersion: 1
 groups:
   - orgId: 1
     name: wcrs-drift-alerts
-    folder: WCRS
+    folder: Alert rules
     interval: 10s
     rules:
       - uid: wcrs-drift-feature-sustained
@@ -64,18 +64,18 @@ groups:
               maxDataPoints: 43200
               refId: B
               type: threshold
-        dashboardUid: wcrs-drift-overview
-        panelId: 13
         noDataState: OK
         executionErrorState: Alerting
         for: 1m
         annotations:
+          __dashboardUid__: wcrs-drift-overview
+          __panelId__: "13"
           summary: Sustained feature drift detected in ready window
           description: >
             A fresh, successful, ready drift-monitor window exceeded feature PSI
             thresholds (wcrs_monitor_drifted_features_share >= 0.4 or
             wcrs_monitor_feature_psi >= wcrs_monitor_psi_high_threshold) for at
-            least 1m. Open dashboard wcrs-drift-overview and inspect per-feature
+            least 1m. Open Drift in WCRS Overview and inspect per-feature
             PSI, KS statistic (wcrs_monitor_feature_ks_statistic), and KS
             p-value (wcrs_monitor_feature_ks_pvalue) panels across
             requested_amount, employees, annual_revenue, revenue_per_employee,
@@ -138,20 +138,20 @@ groups:
               maxDataPoints: 43200
               refId: B
               type: threshold
-        dashboardUid: wcrs-drift-overview
-        panelId: 29
         noDataState: OK
         executionErrorState: Alerting
         for: 1m
         annotations:
+          __dashboardUid__: wcrs-drift-overview
+          __panelId__: "29"
           summary: Sustained prediction high-risk share drift detected
           description: >
             A fresh, successful, ready drift-monitor window with an available
             offline baseline shifted by at least 10 percentage points
             (abs(wcrs_monitor_prediction_high_risk_share_change_pp) >= 10) for
             at least 1m. Compare live vs baseline high-risk share and inspect
-            per-feature PSI, KS statistic, and KS p-value panels on
-            wcrs-drift-overview to diagnose input feature drift vs model output
+            per-feature PSI, KS statistic, and KS p-value in the Drift section of
+            WCRS Overview to diagnose input feature drift vs model output
             shift (prediction metrics are independent of repayment outcomes).
         labels:
           severity: warning

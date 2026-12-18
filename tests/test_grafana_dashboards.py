@@ -3,7 +3,6 @@
 import json
 import os
 import subprocess
-from collections.abc import Iterator
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -41,6 +40,8 @@ def test_compose_mounts_dashboards_and_parameterizes_all_host_ports() -> None:
     provisioning_text = PROVISIONING_DASHBOARDS_YAML.read_text()
     assert "apiVersion: 1" in provisioning_text
     assert "/var/lib/grafana/dashboards" in provisioning_text
+    assert "folder:" not in provisioning_text
+    assert "folderUid:" not in provisioning_text
 
     config = _render_compose_config(
         DB_PORT="55443",
@@ -76,53 +77,84 @@ def test_compose_mounts_dashboards_and_parameterizes_all_host_ports() -> None:
         ), f"{service_name} did not publish overridden port {host_port}"
 
 
-def _iter_panels(dashboard: dict[str, object]) -> Iterator[dict[str, object]]:
-    """Include panels nested in collapsed Grafana rows."""
-    for panel in dashboard.get("panels", []):
-        if isinstance(panel, dict):
-            yield panel
-            yield from _iter_panels(panel)
+def _load_dashboard() -> dict[str, object]:
+    """Load the provisioned dashboard resource."""
+    return json.loads((DASHBOARD_DIR / "wcrs-overview.json").read_text())
 
 
-def _iter_panel_targets(dashboard: dict[str, object]) -> list[tuple[dict[str, object], dict[str, object]]]:
-    """Flatten (panel, target) pairs from a Grafana dashboard."""
+def _section_panel_names(
+    layout: dict[str, object], *, include_collapsed: bool = True
+) -> list[str]:
+    """Follow panel references in a section's grids and nested rows."""
+    if layout["kind"] == "GridLayout":
+        return [item["spec"]["element"]["name"] for item in layout["spec"]["items"]]
+
+    assert layout["kind"] == "RowsLayout"
     return [
-        (panel, target)
-        for panel in _iter_panels(dashboard)
-        for target in panel.get("targets", [])
-        if isinstance(target, dict)
+        name
+        for row in layout["spec"]["rows"]
+        if include_collapsed or not row["spec"].get("collapse", False)
+        for name in _section_panel_names(
+            row["spec"]["layout"], include_collapsed=include_collapsed
+        )
     ]
 
 
-def _all_exprs(dashboard: dict[str, object]) -> list[str]:
-    """Collect all PromQL/LogsQL expressions from dashboard targets."""
+def _section_panels(section: str, *, include_collapsed: bool = True) -> list[dict]:
+    """Resolve the panels displayed in one section."""
+    spec = _load_dashboard()["spec"]
+    row = next(row["spec"] for row in spec["layout"]["spec"]["rows"] if row["spec"]["title"] == section)
+    names = _section_panel_names(row["layout"], include_collapsed=include_collapsed)
+    return [spec["elements"][name]["spec"] for name in names]
+
+
+def _panel_queries(panels: list[dict]) -> list[dict]:
+    """Flatten the Grafana data queries for a section's panels."""
     return [
-        str(target["expr"])
-        for _, target in _iter_panel_targets(dashboard)
-        if "expr" in target
+        query["spec"]["query"]
+        for panel in panels
+        for query in panel["data"]["spec"]["queries"]
     ]
 
 
-def test_service_overview_dashboard_covers_required_panels_and_datasources() -> None:
-    """Validate Service Overview JSON structure, datasources, queries, and queue omission."""
-    path = DASHBOARD_DIR / "service-overview.json"
-    assert path.is_file()
-    dashboard = json.loads(path.read_text())
+def _all_exprs(queries: list[dict]) -> list[str]:
+    """Collect all PromQL/LogsQL expressions from dashboard queries."""
+    return [query["spec"]["expr"] for query in queries if "expr" in query["spec"]]
 
-    assert dashboard["uid"] == "wcrs-service-overview"
-    assert dashboard["title"]
-    assert isinstance(dashboard["schemaVersion"], int)
 
-    pairs = _iter_panel_targets(dashboard)
-    assert pairs, "Dashboard must define panels with targets"
+def test_provisions_one_dashboard_with_three_expanded_sections() -> None:
+    """Display all three sections by default and keep diagnostics collapsed."""
+    assert sorted(path.name for path in DASHBOARD_DIR.glob("*.json")) == ["wcrs-overview.json"]
+    dashboard = _load_dashboard()
+    assert dashboard["apiVersion"] == "dashboard.grafana.app/v2"
+    assert dashboard["metadata"]["name"] == "wcrs-drift-overview"
 
-    allowed_uids = {"victoriametrics", "victorialogs"}
-    for panel, target in pairs:
-        ds = target.get("datasource") or panel.get("datasource")
-        assert isinstance(ds, dict)
-        assert ds.get("uid") in allowed_uids
+    spec = dashboard["spec"]
+    assert spec["title"] == "WCRS Overview"
+    assert spec["layout"]["kind"] == "RowsLayout"
+    sections = [row["spec"] for row in spec["layout"]["spec"]["rows"]]
+    assert [section["title"] for section in sections] == ["Drift", "Scoring", "Service"]
+    assert all(not section["collapse"] for section in sections)
 
-    exprs = _all_exprs(dashboard)
+    names = _section_panel_names(spec["layout"])
+    assert sorted(names) == sorted(spec["elements"])
+    panels = [spec["elements"][name]["spec"] for name in names]
+    assert len({panel["id"] for panel in panels}) == len(panels)
+    assert {query["datasource"]["name"] for query in _panel_queries(panels)} == {
+        "victoriametrics", "victorialogs",
+    }
+
+    for section in sections[:2]:
+        rows = [row["spec"] for row in section["layout"]["spec"]["rows"]]
+        assert [row["title"] for row in rows if row["collapse"]] == [
+            f"{section['title']} diagnostics",
+        ]
+
+
+def test_service_section_covers_required_panels_and_datasources() -> None:
+    """Validate Service queries, log datasource, and queue omission."""
+    queries = _panel_queries(_section_panels("Service"))
+    exprs = _all_exprs(queries)
     joined = "\n".join(exprs)
     # Request throughput & HTTP statuses
     assert "wcrs_http_requests_total" in joined
@@ -137,37 +169,19 @@ def test_service_overview_dashboard_covers_required_panels_and_datasources() -> 
     # Errors (5xx)
     assert 'status_code=~"5..' in joined
     # Recent error logs in VictoriaLogs
-    vl_targets = [
-        (panel, target)
-        for panel, target in pairs
-        if (target.get("datasource") or panel.get("datasource", {})).get("uid") == "victorialogs"
-    ]
-    assert vl_targets
-    assert any("level:error" in str(t.get("expr", "")) for _, t in vl_targets)
+    assert any(
+        "level:error" in query["spec"]["expr"]
+        for query in queries
+        if query["datasource"]["name"] == "victorialogs"
+    )
     # Queue latency only applies when a queue exists (direct execution has none)
     assert "wcrs_inference_queue_duration_seconds" not in joined
 
 
-def test_scoring_overview_dashboard_covers_required_panels_and_exclusions() -> None:
-    """Validate Scoring Overview panels, VictoriaLogs source volume, exclusions, and no drift."""
-    path = DASHBOARD_DIR / "scoring-overview.json"
-    assert path.is_file()
-    dashboard = json.loads(path.read_text())
-
-    assert dashboard["uid"] == "wcrs-scoring-overview"
-    assert dashboard["title"]
-    assert isinstance(dashboard["schemaVersion"], int)
-
-    pairs = _iter_panel_targets(dashboard)
-    assert pairs, "Dashboard must define panels with targets"
-
-    allowed_uids = {"victoriametrics", "victorialogs"}
-    for panel, target in pairs:
-        ds = target.get("datasource") or panel.get("datasource")
-        assert isinstance(ds, dict)
-        assert ds.get("uid") in allowed_uids
-
-    exprs = _all_exprs(dashboard)
+def test_scoring_section_covers_required_panels_and_exclusions() -> None:
+    """Validate Scoring metrics, source volumes, and selected-range summaries."""
+    queries = _panel_queries(_section_panels("Scoring"))
+    exprs = _all_exprs(queries)
     joined = "\n".join(exprs)
 
     # Active model and deployment
@@ -193,51 +207,38 @@ def test_scoring_overview_dashboard_covers_required_panels_and_exclusions() -> N
     assert "wcrs_idempotency_replays_total" in joined
     # New submission volume by source system via VictoriaLogs scoring_submission_created
     vl_exprs = [
-        str(target.get("expr", ""))
-        for panel, target in pairs
-        if (target.get("datasource") or panel.get("datasource", {})).get("uid")
-        == "victorialogs"
+        query["spec"]["expr"]
+        for query in queries
+        if query["datasource"]["name"] == "victorialogs"
     ]
     assert any(
         "_msg:scoring_submission_created" in expr and "source_system" in expr
         for expr in vl_exprs
     )
-    summary_panels = {panel["title"]: panel for panel in dashboard["panels"] if panel["type"] == "stat"}
+    summary_panels = {
+        panel["title"]: panel
+        for panel in _section_panels("Scoring", include_collapsed=False)
+        if panel["vizConfig"]["group"] == "stat"
+    }
     assert set(summary_panels) == {
         "Live predictions", "High-risk share", "Scoring errors", "Idempotent replays",
     }
     for panel in summary_panels.values():
-        query = panel["targets"][0]
+        query = _panel_queries([panel])[0]["spec"]
         assert query["instant"] is True
         assert "$__range" in query["expr"]
-    error_count = summary_panels["Scoring errors"]["targets"][0]["expr"]
+    error_count = _panel_queries([summary_panels["Scoring errors"]])[0]["spec"]["expr"]
     assert 'or on() (0 * (max(max_over_time(up{job="wcrs-api"}[$__range])) == 1))' in error_count
 
     # Omit drift analysis
-    lowered_dashboard = json.dumps(dashboard).lower()
-    assert "drift" not in lowered_dashboard
+    assert "wcrs_monitor_" not in joined
 
 
-def test_drift_overview_dashboard_covers_readiness_states_and_monitor_health() -> None:
-    """Validate Drift Overview JSON structure, datasources, readiness states, and monitor health."""
-    path = DASHBOARD_DIR / "drift-overview.json"
-    assert path.is_file()
-    dashboard = json.loads(path.read_text())
-
-    assert dashboard["uid"] == "wcrs-drift-overview"
-    assert dashboard["title"]
-    assert isinstance(dashboard["schemaVersion"], int)
-
-    pairs = _iter_panel_targets(dashboard)
-    assert pairs, "Dashboard must define panels with targets"
-
-    allowed_uids = {"victoriametrics", "victorialogs"}
-    for panel, target in pairs:
-        ds = target.get("datasource") or panel.get("datasource")
-        assert isinstance(ds, dict)
-        assert ds.get("uid") in allowed_uids
-
-    exprs = _all_exprs(dashboard)
+def test_drift_section_covers_readiness_states_and_monitor_health() -> None:
+    """Validate Drift metrics, readiness states, and linked alert panels."""
+    panels = _section_panels("Drift")
+    queries = _panel_queries(panels)
+    exprs = _all_exprs(queries)
     joined = "\n".join(exprs)
     assert "wcrs_monitor_evaluation_status" in joined
     assert "wcrs_monitor_last_success_timestamp_seconds" in joined
@@ -252,11 +253,23 @@ def test_drift_overview_dashboard_covers_readiness_states_and_monitor_health() -
     assert "wcrs_monitor_drifted_features_share" in joined
     assert "wcrs_monitor_psi_warning_threshold" in joined
     assert "wcrs_monitor_psi_high_threshold" in joined
-    visible_panels = {panel["id"]: panel for panel in dashboard["panels"]}
-    assert visible_panels[13]["title"] == "Drifted feature share"
+    visible_panels = {panel["id"]: panel for panel in _section_panels("Drift", include_collapsed=False)}
+    assert visible_panels[1]["title"] == "Monitor evaluation"
+    assert visible_panels[2]["title"] == "Last successful evaluation"
+    share_panel = visible_panels[13]
+    assert share_panel["title"] == "Drifted feature share"
+    assert share_panel["vizConfig"]["group"] == "timeseries"
+    share_query = _panel_queries([share_panel])[0]["spec"]
+    assert share_query["range"] is True
+    assert share_query["instant"] is False
+    assert "wcrs_monitor_window_ready == 1" in share_query["expr"]
+    share_field = share_panel["vizConfig"]["spec"]["fieldConfig"]["defaults"]
+    assert share_field["unit"] == "percentunit"
+    assert share_field["custom"]["spanNulls"] is False
+    assert share_field["thresholds"]["steps"][-1]["value"] == 0.4
     assert visible_panels[29]["title"] == "High-risk share change (pp)"
     feature_panel = visible_panels[10]
-    feature_query = feature_panel["targets"][0]["expr"]
+    feature_query = _panel_queries([feature_panel])[0]["spec"]["expr"]
     assert "max by (feature)" in feature_query
     assert "wcrs_monitor_deployment_active == 1" in feature_query
     assert "wcrs_monitor_window_ready == 1" in feature_query
@@ -264,7 +277,7 @@ def test_drift_overview_dashboard_covers_readiness_states_and_monitor_health() -
     assert "wcrs_monitor_last_success_timestamp_seconds" in feature_query
     assert {
         override["matcher"]["options"]
-        for override in feature_panel["fieldConfig"]["overrides"]
+        for override in feature_panel["vizConfig"]["spec"]["fieldConfig"]["overrides"]
         if override["properties"][0]["id"] == "displayName"
     } == {
         "requested_amount", "employees", "annual_revenue",
@@ -275,19 +288,16 @@ def test_drift_overview_dashboard_covers_readiness_states_and_monitor_health() -
     assert "wcrs_monitor_prediction_high_risk_share_change_pp" in joined
     assert "wcrs_monitor_prediction_baseline_available" in joined
 
-    lowered_dashboard = json.dumps(dashboard).lower()
-    assert "model prediction" in lowered_dashboard
-    assert "independent of repayment outcomes" in lowered_dashboard
-    assert "unavailable" in lowered_dashboard
+    panel_text = json.dumps(panels).lower()
+    assert "model prediction" in panel_text
+    assert "independent of repayment outcomes" in panel_text
+    assert "unavailable" in panel_text
 
-    vl_targets = [
-        (panel, target)
-        for panel, target in pairs
-        if (target.get("datasource") or panel.get("datasource", {})).get("uid")
-        == "victorialogs"
-    ]
-    assert vl_targets
-    assert any("service:wcrs-monitor" in str(t.get("expr", "")) for _, t in vl_targets)
+    assert any(
+        "service:wcrs-monitor" in query["spec"]["expr"]
+        for query in queries
+        if query["datasource"]["name"] == "victorialogs"
+    )
 
 
 def test_observability_docs_cover_dashboards_and_initial_alert_conditions() -> None:
@@ -297,9 +307,7 @@ def test_observability_docs_cover_dashboards_and_initial_alert_conditions() -> N
     content = doc_path.read_text()
 
     assert "```mermaid" in content
-    assert "../docker/grafana/dashboards/service-overview.json" in content
-    assert "../docker/grafana/dashboards/scoring-overview.json" in content
-    assert "../docker/grafana/dashboards/drift-overview.json" in content
+    assert "../docker/grafana/dashboards/wcrs-overview.json" in content
     assert "_msg:scoring_failed" in content
     assert "fast_review_required:true" in content
     assert "wcrs_scoring_attempts_total" in content
