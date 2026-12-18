@@ -1,13 +1,13 @@
-"""Shared scoring result read models, queries, and Business API routes."""
+"""Scoring API result read models and queries."""
 
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
 import structlog
-from fastapi import APIRouter, Query, Request
+from fastapi import Request
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -16,13 +16,12 @@ from src.api.errors import ERROR_CATALOGUE, ApiError, ErrorCode
 from src.api.pagination import (
     Page,
     PaginationParams,
-    PaginationQuery,
     build_page,
     decode_keyset_cursor,
     encode_keyset_cursor,
     validate_date_range,
 )
-from src.api.schemas import SourceSystem, UtcAwareDatetime, UtcDatetime
+from src.api.schemas import SourceSystem, UtcDatetime
 from src.common.settings import Settings
 from src.db.models import (
     ModelDeployment,
@@ -210,53 +209,3 @@ async def get_scoring_result(
         result_id=str(row["result_id"]),
     )
     return _row_to_scoring_result(row)
-
-
-def create_business_scoring_results_router() -> APIRouter:
-    """Create Business API routes for source-scoped scoring result reads."""
-    router = APIRouter()
-
-    @router.get(
-        "/scoring-results",
-        response_model=Page[ScoringResultResponse],
-    )
-    async def list_business_scoring_results(
-        request: Request,
-        pagination: PaginationQuery,
-        source_system: Annotated[SourceSystem, Query()],
-        submission_id: Annotated[UUID | None, Query()] = None,
-        status: Annotated[ScoringResultStatus | None, Query()] = None,
-        risk_label: Annotated[RiskLabel | None, Query()] = None,
-        created_from: Annotated[UtcAwareDatetime | None, Query()] = None,
-        created_to: Annotated[UtcAwareDatetime | None, Query()] = None,
-    ) -> Page[ScoringResultResponse]:
-        """List source-scoped scoring results with optional filters and cursor pagination."""
-        return await list_scoring_results(
-            request,
-            pagination,
-            source_system=source_system,
-            cursor_scope=source_system,
-            submission_id=submission_id,
-            result_status=status,
-            risk_label=risk_label,
-            created_from=created_from,
-            created_to=created_to,
-        )
-
-    @router.get(
-        "/scoring-results/{result_id}",
-        response_model=ScoringResultResponse,
-    )
-    async def get_business_scoring_result(
-        result_id: UUID,
-        request: Request,
-        source_system: Annotated[SourceSystem, Query()],
-    ) -> ScoringResultResponse:
-        """Retrieve a single scoring result scoped to its source_system."""
-        return await get_scoring_result(
-            request,
-            result_id,
-            source_system=source_system,
-        )
-
-    return router

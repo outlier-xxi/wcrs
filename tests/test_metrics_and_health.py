@@ -644,7 +644,7 @@ async def test_live_scoring_replays_errors_buckets_and_bounded_labels(
             "referred_by_partner_channel": False,
         }
         r1 = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": key1},
             json=payload1,
         )
@@ -662,7 +662,7 @@ async def test_live_scoring_replays_errors_buckets_and_bounded_labels(
 
         # 2. Idempotent replay of payload1 -> 200, increments ONLY replay counter.
         replay = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": key1},
             json=payload1,
         )
@@ -673,7 +673,7 @@ async def test_live_scoring_replays_errors_buckets_and_bounded_labels(
         # 3. Live high_risk scoring (manual_entry).
         key2 = str(uuid7())
         r2 = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": key2},
             json={
                 "source_system": "manual_entry",
@@ -698,7 +698,7 @@ async def test_live_scoring_replays_errors_buckets_and_bounded_labels(
         # 4. Failed attempt due to MODEL_INPUT_INVALID (new_partner_feed).
         key3 = str(uuid7())
         r3 = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": key3},
             json={
                 "source_system": "new_partner_feed",
@@ -736,7 +736,7 @@ async def test_live_scoring_replays_errors_buckets_and_bounded_labels(
         )
         key4 = str(uuid7())
         r4 = await client.post(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             headers={"Idempotency-Key": key4},
             json={
                 "source_system": "legacy_crm",
@@ -981,12 +981,12 @@ async def test_concurrent_race_replays_increment_idempotency_replays_metric(
         )
         uq_a, uq_b = await asyncio.gather(
             client_a.post(
-                "/api/v1/business/scoring-submissions",
+                "/api/v1/scoring/scoring-submissions",
                 headers={"Idempotency-Key": key_uq},
                 json=payload_uq,
             ),
             client_b.post(
-                "/api/v1/business/scoring-submissions",
+                "/api/v1/scoring/scoring-submissions",
                 headers={"Idempotency-Key": key_uq},
                 json=payload_uq,
             ),
@@ -1078,12 +1078,12 @@ async def test_concurrent_race_replays_increment_idempotency_replays_metric(
         )
         mix_a, mix_b = await asyncio.gather(
             client_a.post(
-                "/api/v1/business/scoring-submissions",
+                "/api/v1/scoring/scoring-submissions",
                 headers={"Idempotency-Key": key_mix},
                 json=payload_mix,
             ),
             client_b.post(
-                "/api/v1/business/scoring-submissions",
+                "/api/v1/scoring/scoring-submissions",
                 headers={"Idempotency-Key": key_mix},
                 json=payload_mix,
             ),

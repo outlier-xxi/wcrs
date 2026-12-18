@@ -1,4 +1,4 @@
-"""Business API schemas, persistence, and live scoring for scoring submissions."""
+"""Scoring API schemas, persistence, and live scoring for scoring submissions."""
 
 import hashlib
 import hmac
@@ -622,7 +622,7 @@ def _row_to_submission_detail(row: Mapping[str, Any]) -> ScoringSubmissionDetail
 
 
 def create_scoring_submissions_router() -> APIRouter:
-    """Create Business API routes for live scoring submissions."""
+    """Create Scoring API routes for live scoring submissions."""
     router = APIRouter()
 
     @router.get(

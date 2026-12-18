@@ -236,7 +236,7 @@ async def test_run_traffic_executes_phases_retries_and_sanitizes_logs(
                     "modified_at": "2026-01-01T00:00:00Z",
                 },
             )
-        if request.url.path == "/api/v1/business/scoring-submissions":
+        if request.url.path == "/api/v1/scoring/scoring-submissions":
             idem_key = request.headers["Idempotency-Key"]
             assert UUID(idem_key).version == 7
             body = json.loads(request.content)
@@ -412,7 +412,7 @@ async def test_run_traffic_transient_5xx_retry_counts_only_final_outcome(
         def handler(request: httpx.Request) -> httpx.Response:
             if request.url.path == "/api/v1/business/companies/lookup":
                 return httpx.Response(200, json={"company_id": company_uuid})
-            if request.url.path == "/api/v1/business/scoring-submissions":
+            if request.url.path == "/api/v1/scoring/scoring-submissions":
                 seen_keys.append(request.headers["Idempotency-Key"])
                 item = next(resp_iter)
                 if isinstance(item, Exception):
@@ -588,7 +588,7 @@ async def _fetch_all_submissions(
     items: list[dict[str, object]] = []
     for source_system in ("legacy_crm", "manual_entry", "new_partner_feed"):
         resp = await client.get(
-            "/api/v1/business/scoring-submissions",
+            "/api/v1/scoring/scoring-submissions",
             params={"source_system": source_system, "limit": 100},
         )
         assert resp.status_code == 200

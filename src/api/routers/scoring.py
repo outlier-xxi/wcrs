@@ -40,11 +40,13 @@ from src.api.scoring_results import (
     get_scoring_result,
     list_scoring_results,
 )
+from src.api.scoring_submissions import create_scoring_submissions_router
 
 
 def create_scoring_router() -> APIRouter:
     """Create the Scoring API router."""
     router = APIRouter(prefix="/api/v1/scoring", tags=["scoring"])
+    router.include_router(create_scoring_submissions_router())
 
     @router.post("/predictions", status_code=status.HTTP_200_OK)
     async def create_raw_prediction_endpoint(
