@@ -968,6 +968,7 @@ dependencies = [
     { name = "asyncpg" },
     { name = "fastapi" },
     { name = "granian" },
+    { name = "httpx" },
     { name = "numpy" },
     { name = "prometheus-client" },
     { name = "pydantic" },
@@ -981,7 +982,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx" },
     { name = "ipykernel" },
     { name = "ipywidgets" },
     { name = "matplotlib" },
@@ -999,6 +999,7 @@ requires-dist = [
     { name = "asyncpg", specifier = ">=0.32.0" },
     { name = "fastapi", specifier = ">=0.168.3" },
     { name = "granian", specifier = ">=2.8.10" },
+    { name = "httpx", specifier = ">=0.29.0" },
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "prometheus-client", specifier = ">=0.27.0" },
     { name = "pydantic", specifier = ">=2.0,<3" },
@@ -1012,7 +1013,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "httpx", specifier = ">=0.29.0" },
     { name = "ipykernel", specifier = ">=7.4.0" },
     { name = "ipywidgets", specifier = ">=8.1.9" },
     { name = "matplotlib", specifier = ">=3.11.2" },

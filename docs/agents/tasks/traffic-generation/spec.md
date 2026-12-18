@@ -56,6 +56,10 @@ phase leaves the window. Check actual counts at evaluation time.
   under [drift issue 07](../drift-monitoring/issues/07-verify-drift-alerts.md).
 
 See [issue 01](issues/01-local-demo-defaults.md) for the default changes and verification.
+The [recurring traffic service](issues/02-recurring-traffic.md)
+repeats this experiment at two submissions per second by default. Local use
+is opt-in. The [dev deployment](../../../operations.md#continuous-traffic-on-dev)
+starts it automatically with the shorter monitoring window.
 
 ## Run the local demo
 

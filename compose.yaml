@@ -67,6 +67,37 @@ services:
         max-buffer-size: "4m"
         tag: "wcrs.api"
     command: uv run granian --interface asgi --host 0.0.0.0 --port 8000 --workers 1 --factory --no-access-log src.api.app:create_app
+  traffic:
+    profiles: [traffic]
+    build: .
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-local}
+      BUILD_VERSION: ${BUILD_VERSION:-0.1.0}
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes:
+      - type: bind
+        source: ${TRAFFIC_DATASET_PATH:-./data/dataset/0.0.1/dataset.jsonl}
+        target: /dataset.jsonl
+        read_only: true
+        bind:
+          create_host_path: false
+    stop_grace_period: 20s
+    logging:
+      driver: local
+    command:
+      - /app/.venv/bin/python
+      - -m
+      - src.monitoring.traffic
+      - --base-url=http://api:8000
+      - --dataset-path=/dataset.jsonl
+      - --repeat
+      - --phase=${TRAFFIC_PHASE:-all}
+      - --rate=${TRAFFIC_RATE:-2}
+      - --duration=${TRAFFIC_DURATION:-900}
+      - --shift-factor=${TRAFFIC_SHIFT_FACTOR:-2.5}
+      - --retry-rate=${TRAFFIC_RETRY_RATE:-0.1}
   monitor:
     build: .
     environment:

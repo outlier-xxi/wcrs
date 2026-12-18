@@ -30,6 +30,30 @@ def _render_compose_config(**env_overrides: str) -> dict[str, object]:
     return json.loads(result.stdout)
 
 
+def test_continuous_traffic_is_enabled_only_on_dev_deployment() -> None:
+    """Deploy the generator with a self-contained dataset and a short drift window."""
+    assert "traffic" not in _render_compose_config()["services"]
+    services = _render_compose_config(
+        COMPOSE_FILE="compose.yaml:compose.deploy.yaml", TRAFFIC_RATE="3"
+    )["services"]
+    traffic = services["traffic"]
+    for name, service in services.items():
+        if name == "migrate":
+            assert service.get("restart", "no") == "no"
+        else:
+            assert service["restart"] == "always", name
+    assert traffic["depends_on"]["api"]["condition"] == "service_healthy"
+    assert "--repeat" in traffic["command"]
+    assert "--rate=3" in traffic["command"]
+    mount, = traffic["volumes"]
+    assert mount["target"] == "/dataset.jsonl"
+    assert mount["read_only"]
+    assert Path(mount["source"]) == REPO_ROOT / "deploy/traffic-0.0.1.jsonl"
+    monitor = services["monitor"]["environment"]
+    assert monitor["MONITOR_WINDOW_HOURS"] == "0.05"
+    assert monitor["MONITOR_INTERVAL_SECONDS"] == "15"
+
+
 def test_compose_monitoring_services_and_retention_defaults() -> None:
     """Include all observability services in the default stack with retention defaults and overrides."""
     config = _render_compose_config()
