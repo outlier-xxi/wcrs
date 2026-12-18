@@ -3,44 +3,45 @@
 System: Working Capital Risk Scoring
 
 
----
-
 # Decisions
 
-## Data. EDA results
+## Data analysis
 
-- Missing values:
+- notebooks/eda_raw.ipynb     - Raw data analysis
+- notebooks/eda_dataset.ipynb - Cleaned dataset analysis
+
+### Missing values
     - Different tags for missed values: NA, null, n/a
-- Missing values critical for our model:
-    - employees: 22 
-        - we will drop them for reference dataset
-- Duplicated rows - we will drop them from reference dataset
-    - 4 duplicates by application_id
-    - 12 `-DUP` duplicates
-    - 20 FP for "Duplicate submission?" note
-        - We will ignore this note
+    - Missing values critical for our model:
+        - employees: 22 
+            - we will drop them for reference dataset
+
+### Duplicated rows 
+    - we will drop them from reference dataset
+        - 4 duplicates by application_id
+        - 12 `-DUP` duplicates
+        - 20 FP for "Duplicate submission?" note
+            - We will ignore this note
+### Features
 - tax_id
-    - Unnormalized values
+    - Unnormalized values => normalization
     - It's a persistent uniq company tax registry id (NIF/CIF)
 - notes
     - 5 categories, it's a workflow flags
     - Referred by partner channel  >> Can be used for business stats
-    - Duplicate submission?        >> Ignore. Has FP, we'll ignore this
+    - Duplicate submission?        >> Ignore. Has false-positives, we'll ignore this note
     - Client requested rush review >> If we'll fail to score, we need to send alert   
     - Follow up next quarter       >> We need to ask business how do they work with this
     - Data entry - unverified      >> Drop. We'll drop from dataset
 - incorporation_date
     - Has different format ISO and Spanish
-    - Missing values
+    - Has missing values
 - employees
-    - Negative values
-    - Zero values
-    - Missing values
-    - RAW-0042: very large value 50K, also ebitda < revenue, probably a bad data
-        - Drop from the dataset
+    - Negative values, Zero values, Missing values >> drop
+    - RAW-0042: very large value 50K, also `EBITDA < revenue` >> Drop from the dataset
 - annual_revenue
-    - Wrong scale. Have annual_ebitda. 
-        - We'll multiply by 1k
+    - Wrong scale.  
+        - We have annual_ebitda, so we suggest these are typos, we'll multiply by 1k
         - IDs
             - RAW-0043 (L3)   — rev = 3,225.09, ebitda = 283,735.34 → 8.8% margin at ×1,000
             - RAW-0049 (L169) — rev = 2,222.81, ebitda = 307,666.57 → 13.8% margin at ×1,000
@@ -58,13 +59,22 @@ System: Working Capital Risk Scoring
             - RAW-0127 (L136) — ebitda = n/a
             - RAW-0146 (L79) — ebitda = n/a
 
-EDA results:
-    - After cleaning we don't have data that prototype scores as high_risk, only low_risk.
+### EDA results:
+
+- [CRITICAL] After cleaning we don't have data that prototype scores as high_risk, only low_risk. Before cleaning we had data with high_risk scores. We need to notify about this immediately.
 
 ## Data. Modeling
 
 ### Tables
 
+#### Business
+
+This data is out of scope of our solution, but we need ingest the business data somehow. We use scoring_submissions instead of applications, for simplicity and lending system should own applications.
+- Alembic migrations will fill with seed data these tables:
+    - companies, company_details
+    - regions, sectors
+
+```text
 - companies: mutable
     - columns
         - id                : bigint
@@ -99,6 +109,11 @@ EDA results:
         - name     : uniq not null
         - nace_code: varchar(4) uniq, not null, NACE Rev. 2.1 / CNAE-2025 code
             - We'll merge some sectors for now and just use NACE w/o Spanish sublevels
+```
+
+#### Scoring service
+
+```text
 - scoring_submissions: append-only
     - columns
         - id                         : bigint
@@ -156,6 +171,7 @@ EDA results:
     - id: bigint
     - model_version_id
     - deployed_at: timestamptz UTC time
+```
 
 ## scripts 
 
