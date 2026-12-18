@@ -144,7 +144,7 @@
         "spec": {
           "id": 10,
           "title": "Input drift by feature (PSI)",
-          "description": "Population Stability Index against the reference dataset. Larger values mean a greater distribution shift. Dashed lines show the configured thresholds. Expand Drift diagnostics for KS statistics and p-values.",
+          "description": "Population Stability Index against the reference dataset. Larger values mean a greater distribution shift. Dashed lines show the configured warning (orange) and high (red) PSI thresholds.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -376,6 +376,14 @@
                       {
                         "id": "custom.lineWidth",
                         "value": 1
+                      },
+                      {
+                        "id": "custom.hideFrom",
+                        "value": {
+                          "legend": true,
+                          "tooltip": false,
+                          "viz": false
+                        }
                       }
                     ]
                   },
@@ -405,6 +413,14 @@
                       {
                         "id": "custom.lineWidth",
                         "value": 1
+                      },
+                      {
+                        "id": "custom.hideFrom",
+                        "value": {
+                          "legend": true,
+                          "tooltip": false,
+                          "viz": false
+                        }
                       }
                     ]
                   }
@@ -460,7 +476,8 @@
               "options": {
                 "legend": {
                   "calcs": [
-                    "last"
+                    "last",
+                    "max"
                   ],
                   "displayMode": "table",
                   "placement": "bottom",
@@ -592,7 +609,7 @@
         "spec": {
           "id": 12,
           "title": "KS p-value by feature",
-          "description": "Evidence for a distribution difference. Read alongside the KS statistic and PSI because the p-value depends on sample size.",
+          "description": "Evidence for a distribution difference. The dashed line marks p = 0.05. Read alongside the KS statistic and PSI because the p-value depends on sample size.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -633,7 +650,8 @@
               "options": {
                 "legend": {
                   "calcs": [
-                    "last"
+                    "last",
+                    "min"
                   ],
                   "displayMode": "table",
                   "placement": "bottom",
@@ -654,7 +672,10 @@
                   "custom": {
                     "lineInterpolation": "stepAfter",
                     "spanNulls": false,
-                    "lineWidth": 2
+                    "lineWidth": 2,
+                    "thresholdsStyle": {
+                      "mode": "dashed"
+                    }
                   },
                   "decimals": 4,
                   "mappings": [
@@ -669,7 +690,20 @@
                         }
                       }
                     }
-                  ]
+                  ],
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": null,
+                        "color": "transparent"
+                      },
+                      {
+                        "value": 0.05,
+                        "color": "orange"
+                      }
+                    ]
+                  }
                 },
                 "overrides": [
                   {
@@ -819,7 +853,8 @@
               "options": {
                 "legend": {
                   "calcs": [
-                    "last"
+                    "last",
+                    "max"
                   ],
                   "displayMode": "table",
                   "placement": "bottom",
@@ -833,7 +868,6 @@
               "fieldConfig": {
                 "defaults": {
                   "unit": "percentunit",
-                  "decimals": 0,
                   "min": 0,
                   "max": 1,
                   "color": {
@@ -1477,7 +1511,7 @@
             "version": "",
             "spec": {
               "options": {
-                "content": "**Drift** uses the lookback window. **Scoring** uses the selected range.",
+                "content": "**Drift** reflects the monitor lookback window for the active deployment. **Scoring** totals cover the selected time range.",
                 "mode": "markdown"
               },
               "fieldConfig": {
@@ -1987,7 +2021,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "wcrs_active_model_info == 1",
+                        "expr": "wcrs_active_model_info == 1 and on() (max(up{job=\"wcrs-api\"}) == 1)",
                         "instant": true,
                         "legendFormat": "Model {{model_version}}",
                         "range": false
@@ -2009,7 +2043,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "wcrs_active_model_info == 1",
+                        "expr": "wcrs_active_model_info == 1 and on() (max(up{job=\"wcrs-api\"}) == 1)",
                         "instant": true,
                         "legendFormat": "Deployment {{deployment_id}}",
                         "range": false
@@ -2409,7 +2443,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "sum by (source_system, status) (rate(wcrs_scoring_attempts_total[1m])) and on() (max(up{job=\"wcrs-api\"}) == 1) or on() label_replace(0 * (max(up{job=\"wcrs-api\"}) == 1), \"source_system\", \"Idle\", \"__name__\", \".*\")",
+                        "expr": "(sum by (source_system, status) (rate(wcrs_scoring_attempts_total[1m])) > 0) and on() (max(up{job=\"wcrs-api\"}) == 1) or on() label_replace(label_replace(0 * (max(up{job=\"wcrs-api\"}) == 1), \"source_system\", \"Idle\", \"__name__\", \".*\"), \"status\", \"\", \"__name__\", \".*\")",
                         "legendFormat": "{{source_system}} {{status}}",
                         "range": true
                       }
@@ -2430,7 +2464,11 @@
             "spec": {
               "options": {
                 "legend": {
-                  "displayMode": "list",
+                  "calcs": [
+                    "last",
+                    "max"
+                  ],
+                  "displayMode": "table",
                   "placement": "bottom",
                   "showLegend": true
                 },
@@ -2539,7 +2577,11 @@
             "spec": {
               "options": {
                 "legend": {
-                  "displayMode": "list",
+                  "calcs": [
+                    "last",
+                    "max"
+                  ],
+                  "displayMode": "table",
                   "placement": "bottom",
                   "showLegend": true
                 },
@@ -2653,7 +2695,11 @@
             "spec": {
               "options": {
                 "legend": {
-                  "displayMode": "list",
+                  "calcs": [
+                    "last",
+                    "max"
+                  ],
+                  "displayMode": "table",
                   "placement": "bottom",
                   "showLegend": true
                 },
@@ -2732,7 +2778,7 @@
                   "fields": "",
                   "values": false
                 },
-                "showUnfilled": true,
+                "showUnfilled": false,
                 "valueMode": "color"
               },
               "fieldConfig": {
@@ -2775,7 +2821,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "sum by (error_code) (increase(wcrs_scoring_errors_total[5m])) or on() label_replace(0 * (max(up{job=\"wcrs-api\"}) == 1), \"error_code\", \"No errors\", \"__name__\", \".*\")",
+                        "expr": "(sum by (error_code) (increase(wcrs_scoring_errors_total[5m])) > 0) and on() (max(up{job=\"wcrs-api\"}) == 1) or on() label_replace(0 * (max(up{job=\"wcrs-api\"}) == 1), \"error_code\", \"No errors\", \"__name__\", \".*\")",
                         "instant": false,
                         "legendFormat": "{{error_code}}",
                         "range": true
@@ -2824,7 +2870,7 @@
         "spec": {
           "id": 109,
           "title": "Replays by source · 5m",
-          "description": "Rolling five-minute counts of stored results returned to retries.",
+          "description": "Rolling five-minute counts of stored results returned to retries. Zero means a healthy scrape with no recorded replays.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -2842,7 +2888,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "sum by (source_system) (increase(wcrs_idempotency_replays_total[5m]))",
+                        "expr": "(sum by (source_system) (increase(wcrs_idempotency_replays_total[5m])) > 0) and on() (max(up{job=\"wcrs-api\"}) == 1) or on() label_replace(0 * (max(up{job=\"wcrs-api\"}) == 1), \"source_system\", \"No replays\", \"__name__\", \".*\")",
                         "legendFormat": "{{source_system}}",
                         "range": true
                       }
@@ -3189,7 +3235,7 @@
         "kind": "Panel",
         "spec": {
           "id": 204,
-          "title": "API p95",
+          "title": "HTTP p95 (all routes)",
           "description": "95th percentile of all HTTP request durations over five minutes, including probes. Investigate sustained values above 500 ms.",
           "links": [],
           "data": {
@@ -3316,7 +3362,11 @@
             "spec": {
               "options": {
                 "legend": {
-                  "displayMode": "list",
+                  "calcs": [
+                    "last",
+                    "max"
+                  ],
+                  "displayMode": "table",
                   "placement": "bottom",
                   "showLegend": true
                 },
@@ -3345,7 +3395,7 @@
         "kind": "Panel",
         "spec": {
           "id": 206,
-          "title": "HTTP status · 1m rate",
+          "title": "HTTP status · 1m rate (all routes)",
           "description": "Requests per second by response code across all routes, including health checks and metrics scrapes.",
           "links": [],
           "data": {
@@ -3364,7 +3414,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "sum by (status_code) (rate(wcrs_http_requests_total[1m]))",
+                        "expr": "sum by (status_code) (rate(wcrs_http_requests_total[1m])) and on() (max(up{job=\"wcrs-api\"}) == 1)",
                         "legendFormat": "{{status_code}}",
                         "range": true
                       }
@@ -3385,7 +3435,11 @@
             "spec": {
               "options": {
                 "legend": {
-                  "displayMode": "list",
+                  "calcs": [
+                    "last",
+                    "max"
+                  ],
+                  "displayMode": "table",
                   "placement": "bottom",
                   "showLegend": true
                 },
@@ -3413,8 +3467,8 @@
         "kind": "Panel",
         "spec": {
           "id": 207,
-          "title": "HTTP latency · 5m",
-          "description": "Median, 95th and 99th percentiles across all routes, including health checks and metrics scrapes.",
+          "title": "HTTP latency · 5m (all routes)",
+          "description": "Median, 95th and 99th percentiles across all routes, including health checks and metrics scrapes. The dashed line marks the 500 ms p95 warning threshold.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -3432,7 +3486,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "histogram_quantile(0.5, sum by (le) (rate(wcrs_http_request_duration_seconds_bucket[5m])))",
+                        "expr": "histogram_quantile(0.5, sum by (le) (rate(wcrs_http_request_duration_seconds_bucket[5m]))) and on() (max(up{job=\"wcrs-api\"}) == 1)",
                         "legendFormat": "p50",
                         "range": true
                       }
@@ -3453,7 +3507,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "histogram_quantile(0.95, sum by (le) (rate(wcrs_http_request_duration_seconds_bucket[5m])))",
+                        "expr": "histogram_quantile(0.95, sum by (le) (rate(wcrs_http_request_duration_seconds_bucket[5m]))) and on() (max(up{job=\"wcrs-api\"}) == 1)",
                         "legendFormat": "p95",
                         "range": true
                       }
@@ -3474,7 +3528,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "histogram_quantile(0.99, sum by (le) (rate(wcrs_http_request_duration_seconds_bucket[5m])))",
+                        "expr": "histogram_quantile(0.99, sum by (le) (rate(wcrs_http_request_duration_seconds_bucket[5m]))) and on() (max(up{job=\"wcrs-api\"}) == 1)",
                         "legendFormat": "p99",
                         "range": true
                       }
@@ -3495,7 +3549,11 @@
             "spec": {
               "options": {
                 "legend": {
-                  "displayMode": "list",
+                  "calcs": [
+                    "last",
+                    "max"
+                  ],
+                  "displayMode": "table",
                   "placement": "bottom",
                   "showLegend": true
                 },
@@ -3508,7 +3566,23 @@
                 "defaults": {
                   "unit": "s",
                   "custom": {
-                    "lineWidth": 2
+                    "lineWidth": 2,
+                    "thresholdsStyle": {
+                      "mode": "dashed"
+                    }
+                  },
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": null,
+                        "color": "transparent"
+                      },
+                      {
+                        "value": 0.5,
+                        "color": "orange"
+                      }
+                    ]
                   }
                 },
                 "overrides": [
@@ -3586,8 +3660,8 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "sum by (route, status_code) (increase(wcrs_http_requests_total{status_code=~\"5..\"}[5m])) and on() (max(up{job=\"wcrs-api\"}) == 1) or on() label_replace(0 * (max(up{job=\"wcrs-api\"}) == 1), \"route\", \"all\", \"__name__\", \".*\")",
-                        "legendFormat": "5xx · {{route}} {{status_code}}",
+                        "expr": "(sum by (route, status_code) (increase(wcrs_http_requests_total{status_code=~\"5..\"}[5m])) > 0) and on() (max(up{job=\"wcrs-api\"}) == 1) or on() label_replace(label_replace(0 * (max(up{job=\"wcrs-api\"}) == 1), \"status_code\", \"5xx\", \"__name__\", \".*\"), \"route\", \"none\", \"__name__\", \".*\")",
+                        "legendFormat": "{{status_code}} · {{route}}",
                         "range": true
                       }
                     },
@@ -3607,8 +3681,8 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "sum by (route, status_code) (increase(wcrs_http_requests_total{status_code=~\"4..\"}[5m])) and on() (max(up{job=\"wcrs-api\"}) == 1) or on() label_replace(0 * (max(up{job=\"wcrs-api\"}) == 1), \"route\", \"all\", \"__name__\", \".*\")",
-                        "legendFormat": "4xx · {{route}} {{status_code}}",
+                        "expr": "(sum by (route, status_code) (increase(wcrs_http_requests_total{status_code=~\"4..\"}[5m])) > 0) and on() (max(up{job=\"wcrs-api\"}) == 1) or on() label_replace(label_replace(0 * (max(up{job=\"wcrs-api\"}) == 1), \"status_code\", \"4xx\", \"__name__\", \".*\"), \"route\", \"none\", \"__name__\", \".*\")",
+                        "legendFormat": "{{status_code}} · {{route}}",
                         "range": true
                       }
                     },
@@ -3726,7 +3800,7 @@
         "spec": {
           "id": 32,
           "title": "Feature drift",
-          "description": "High PSI means at least one feature reached the high threshold. Widespread means at least 40% reached the warning threshold. Either condition sustained for one minute triggers an alert. See PSI by feature below.",
+          "description": "High PSI means at least one feature reached the high threshold. Widespread means at least 40% reached the warning threshold. High + widespread means both conditions hold. Either condition sustained for one minute triggers an alert.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -3744,7 +3818,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "2 * (max(wcrs_monitor_feature_psi and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1) and on(deployment_id, model_version) (wcrs_monitor_window_ready == 1) and on() (max(up{job=\"wcrs-monitor\"}) == 1) and on() (max(wcrs_monitor_evaluation_status) == 1) and on() ((time() - max(wcrs_monitor_last_success_timestamp_seconds)) <= (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30))) >= bool max(wcrs_monitor_psi_high_threshold)) + (max(wcrs_monitor_drifted_features_share and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1)) >= bool 0.4)",
+                        "expr": "2 * (max(wcrs_monitor_feature_psi and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1) and on(deployment_id, model_version) (wcrs_monitor_window_ready == 1) and on() (max(up{job=\"wcrs-monitor\"}) == 1) and on() (max(wcrs_monitor_evaluation_status) == 1) and on() ((time() - max(wcrs_monitor_last_success_timestamp_seconds)) <= (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30))) >= bool max(wcrs_monitor_psi_high_threshold)) + ((max(wcrs_monitor_drifted_features_share and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1) and on(deployment_id, model_version) (wcrs_monitor_window_ready == 1)) >= bool 0.4) or on() vector(0))",
                         "instant": true,
                         "legendFormat": "",
                         "range": false
@@ -3803,7 +3877,7 @@
                           "index": 2
                         },
                         "3": {
-                          "text": "High PSI",
+                          "text": "High + widespread",
                           "color": "orange",
                           "index": 3
                         }
@@ -4012,6 +4086,336 @@
             }
           }
         }
+      },
+      "panel-34": {
+        "kind": "Panel",
+        "spec": {
+          "id": 34,
+          "title": "Feature drift breakdown (latest ready snapshot)",
+          "description": "Side-by-side PSI, two-sample KS statistic, and KS p-value for all five monitored features in the active deployment's latest fresh, ready window. PSI is highlighted at the default 0.10 warning and 0.25 high thresholds; KS p-values below 0.05 are highlighted. Expand Drift diagnostics for historical KS trends.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "victoriametrics"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "max by (feature) (wcrs_monitor_feature_psi and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1) and on(deployment_id, model_version) (wcrs_monitor_window_ready == 1) and on() (max(up{job=\"wcrs-monitor\"}) == 1) and on() (max(wcrs_monitor_evaluation_status) == 1) and on() ((time() - max(wcrs_monitor_last_success_timestamp_seconds)) <= (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)))",
+                        "format": "table",
+                        "instant": true,
+                        "legendFormat": "",
+                        "range": false
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "victoriametrics"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "max by (feature) (wcrs_monitor_feature_ks_statistic and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1) and on(deployment_id, model_version) (wcrs_monitor_window_ready == 1) and on() (max(up{job=\"wcrs-monitor\"}) == 1) and on() (max(wcrs_monitor_evaluation_status) == 1) and on() ((time() - max(wcrs_monitor_last_success_timestamp_seconds)) <= (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)))",
+                        "format": "table",
+                        "instant": true,
+                        "legendFormat": "",
+                        "range": false
+                      }
+                    },
+                    "refId": "B",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "victoriametrics"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "max by (feature) (wcrs_monitor_feature_ks_pvalue and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1) and on(deployment_id, model_version) (wcrs_monitor_window_ready == 1) and on() (max(up{job=\"wcrs-monitor\"}) == 1) and on() (max(wcrs_monitor_evaluation_status) == 1) and on() ((time() - max(wcrs_monitor_last_success_timestamp_seconds)) <= (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)))",
+                        "format": "table",
+                        "instant": true,
+                        "legendFormat": "",
+                        "range": false
+                      }
+                    },
+                    "refId": "C",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [
+                {
+                  "kind": "merge",
+                  "spec": {
+                    "id": "merge",
+                    "options": {}
+                  }
+                },
+                {
+                  "kind": "organize",
+                  "spec": {
+                    "id": "organize",
+                    "options": {
+                      "excludeByName": {
+                        "Time": true
+                      },
+                      "indexByName": {
+                        "feature": 0,
+                        "Value #A": 1,
+                        "Value #B": 2,
+                        "Value #C": 3
+                      },
+                      "renameByName": {
+                        "feature": "Feature",
+                        "Value #A": "PSI",
+                        "Value #B": "KS statistic",
+                        "Value #C": "KS p-value"
+                      }
+                    }
+                  }
+                },
+                {
+                  "kind": "sortBy",
+                  "spec": {
+                    "id": "sortBy",
+                    "options": {
+                      "fields": {},
+                      "sort": [
+                        {
+                          "field": "PSI",
+                          "desc": true
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "table",
+            "version": "",
+            "spec": {
+              "options": {
+                "cellHeight": "sm",
+                "showHeader": true,
+                "sortBy": [
+                  {
+                    "displayName": "PSI",
+                    "desc": true
+                  }
+                ]
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "noValue": "No ready window",
+                  "custom": {
+                    "align": "auto",
+                    "cellOptions": {
+                      "type": "auto"
+                    },
+                    "inspect": false
+                  }
+                },
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Feature"
+                    },
+                    "properties": [
+                      {
+                        "id": "mappings",
+                        "value": [
+                          {
+                            "type": "value",
+                            "options": {
+                              "requested_amount": {
+                                "text": "Requested amount",
+                                "index": 0
+                              },
+                              "requested_to_revenue": {
+                                "text": "Requested amount / revenue",
+                                "index": 1
+                              },
+                              "revenue_per_employee": {
+                                "text": "Revenue per employee",
+                                "index": 2
+                              },
+                              "annual_revenue": {
+                                "text": "Annual revenue",
+                                "index": 3
+                              },
+                              "employees": {
+                                "text": "Employees",
+                                "index": 4
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "custom.width",
+                        "value": 260
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "PSI"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "short"
+                      },
+                      {
+                        "id": "decimals",
+                        "value": 3
+                      },
+                      {
+                        "id": "thresholds",
+                        "value": {
+                          "mode": "absolute",
+                          "steps": [
+                            {
+                              "value": null,
+                              "color": "text"
+                            },
+                            {
+                              "value": 0.1,
+                              "color": "orange"
+                            },
+                            {
+                              "value": 0.25,
+                              "color": "red"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "color",
+                        "value": {
+                          "mode": "thresholds"
+                        }
+                      },
+                      {
+                        "id": "custom.cellOptions",
+                        "value": {
+                          "type": "color-text"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "KS statistic"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "short"
+                      },
+                      {
+                        "id": "decimals",
+                        "value": 3
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "KS p-value"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "short"
+                      },
+                      {
+                        "id": "decimals",
+                        "value": 4
+                      },
+                      {
+                        "id": "mappings",
+                        "value": [
+                          {
+                            "type": "range",
+                            "options": {
+                              "from": 0,
+                              "to": 0.0001,
+                              "result": {
+                                "text": "≤0.0001",
+                                "index": 0
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "thresholds",
+                        "value": {
+                          "mode": "absolute",
+                          "steps": [
+                            {
+                              "value": null,
+                              "color": "orange"
+                            },
+                            {
+                              "value": 0.05,
+                              "color": "text"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "color",
+                        "value": {
+                          "mode": "thresholds"
+                        }
+                      },
+                      {
+                        "id": "custom.cellOptions",
+                        "value": {
+                          "type": "color-text"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
       }
     },
     "layout": {
@@ -4183,7 +4587,7 @@
                                 "kind": "GridLayoutItem",
                                 "spec": {
                                   "x": 0,
-                                  "y": 20,
+                                  "y": 27,
                                   "width": 12,
                                   "height": 8,
                                   "element": {
@@ -4196,12 +4600,25 @@
                                 "kind": "GridLayoutItem",
                                 "spec": {
                                   "x": 12,
-                                  "y": 20,
+                                  "y": 27,
                                   "width": 12,
                                   "height": 8,
                                   "element": {
                                     "kind": "ElementReference",
                                     "name": "panel-29"
+                                  }
+                                }
+                              },
+                              {
+                                "kind": "GridLayoutItem",
+                                "spec": {
+                                  "x": 0,
+                                  "y": 20,
+                                  "width": 24,
+                                  "height": 7,
+                                  "element": {
+                                    "kind": "ElementReference",
+                                    "name": "panel-34"
                                   }
                                 }
                               }
@@ -4264,7 +4681,7 @@
                                   "x": 0,
                                   "y": 12,
                                   "width": 12,
-                                  "height": 9,
+                                  "height": 12,
                                   "element": {
                                     "kind": "ElementReference",
                                     "name": "panel-11"
@@ -4277,7 +4694,7 @@
                                   "x": 12,
                                   "y": 12,
                                   "width": 12,
-                                  "height": 9,
+                                  "height": 12,
                                   "element": {
                                     "kind": "ElementReference",
                                     "name": "panel-12"
@@ -4288,7 +4705,7 @@
                                 "kind": "GridLayoutItem",
                                 "spec": {
                                   "x": 0,
-                                  "y": 21,
+                                  "y": 24,
                                   "width": 24,
                                   "height": 8,
                                   "element": {
@@ -4384,7 +4801,7 @@
                                   "x": 0,
                                   "y": 3,
                                   "width": 12,
-                                  "height": 8,
+                                  "height": 10,
                                   "element": {
                                     "kind": "ElementReference",
                                     "name": "panel-104"
@@ -4397,7 +4814,7 @@
                                   "x": 12,
                                   "y": 3,
                                   "width": 12,
-                                  "height": 8,
+                                  "height": 10,
                                   "element": {
                                     "kind": "ElementReference",
                                     "name": "panel-105"
@@ -4408,7 +4825,7 @@
                                 "kind": "GridLayoutItem",
                                 "spec": {
                                   "x": 0,
-                                  "y": 11,
+                                  "y": 13,
                                   "width": 12,
                                   "height": 8,
                                   "element": {
@@ -4421,7 +4838,7 @@
                                 "kind": "GridLayoutItem",
                                 "spec": {
                                   "x": 12,
-                                  "y": 11,
+                                  "y": 13,
                                   "width": 12,
                                   "height": 8,
                                   "element": {
@@ -4450,7 +4867,7 @@
                                   "x": 0,
                                   "y": 0,
                                   "width": 24,
-                                  "height": 3,
+                                  "height": 4,
                                   "element": {
                                     "kind": "ElementReference",
                                     "name": "panel-101"
@@ -4461,7 +4878,7 @@
                                 "kind": "GridLayoutItem",
                                 "spec": {
                                   "x": 0,
-                                  "y": 3,
+                                  "y": 4,
                                   "width": 12,
                                   "height": 8,
                                   "element": {
@@ -4474,7 +4891,7 @@
                                 "kind": "GridLayoutItem",
                                 "spec": {
                                   "x": 12,
-                                  "y": 3,
+                                  "y": 4,
                                   "width": 12,
                                   "height": 8,
                                   "element": {
@@ -4573,7 +4990,7 @@
                         "x": 0,
                         "y": 3,
                         "width": 12,
-                        "height": 9,
+                        "height": 10,
                         "element": {
                           "kind": "ElementReference",
                           "name": "panel-205"
@@ -4586,7 +5003,7 @@
                         "x": 12,
                         "y": 3,
                         "width": 12,
-                        "height": 9,
+                        "height": 10,
                         "element": {
                           "kind": "ElementReference",
                           "name": "panel-206"
@@ -4597,9 +5014,9 @@
                       "kind": "GridLayoutItem",
                       "spec": {
                         "x": 0,
-                        "y": 12,
+                        "y": 13,
                         "width": 12,
-                        "height": 8,
+                        "height": 10,
                         "element": {
                           "kind": "ElementReference",
                           "name": "panel-207"
@@ -4610,9 +5027,9 @@
                       "kind": "GridLayoutItem",
                       "spec": {
                         "x": 12,
-                        "y": 12,
+                        "y": 13,
                         "width": 12,
-                        "height": 8,
+                        "height": 10,
                         "element": {
                           "kind": "ElementReference",
                           "name": "panel-208"
@@ -4623,7 +5040,7 @@
                       "kind": "GridLayoutItem",
                       "spec": {
                         "x": 0,
-                        "y": 20,
+                        "y": 23,
                         "width": 12,
                         "height": 8,
                         "element": {
@@ -4636,7 +5053,7 @@
                       "kind": "GridLayoutItem",
                       "spec": {
                         "x": 12,
-                        "y": 20,
+                        "y": 23,
                         "width": 12,
                         "height": 8,
                         "element": {
@@ -4654,7 +5071,32 @@
         ]
       }
     },
-    "links": [],
+    "links": [
+      {
+        "title": "Alert rules",
+        "type": "link",
+        "url": "/alerting/list",
+        "icon": "bolt",
+        "tooltip": "Inspect provisioned drift, monitor-health, scoring, and service alert rules",
+        "targetBlank": false,
+        "includeVars": false,
+        "keepTime": false,
+        "asDropdown": false,
+        "tags": []
+      },
+      {
+        "title": "Explore",
+        "type": "link",
+        "url": "/explore",
+        "icon": "compass",
+        "tooltip": "Run ad-hoc VictoriaMetrics and VictoriaLogs queries",
+        "targetBlank": false,
+        "includeVars": false,
+        "keepTime": true,
+        "asDropdown": false,
+        "tags": []
+      }
+    ],
     "liveNow": false,
     "preload": false,
     "tags": [

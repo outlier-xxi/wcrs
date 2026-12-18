@@ -17,7 +17,8 @@ flowchart LR
 
 ## Dashboard
 
-Open **WCRS Overview** at the top level of **Dashboards**. Drift, Scoring, and
+Open **WCRS Overview** at the top level of **Dashboards** (links at the top jump
+to **Alert rules** and **Explore**). Drift, Scoring, and
 Service share a six-hour default range. The time picker changes the history
 shown in all three sections. Drift and Service summaries show the state at
 the end of that range. Scoring totals cover the entire selected range. The
@@ -27,11 +28,12 @@ open their panels in **Drift**.
 
 When updating an existing Grafana instance, rename the old **WCRS** folder to
 **Alert rules** before reloading alert provisioning. This keeps the existing
-folder UID for the four Grafana-managed rules.
+folder UID for the provisioned Grafana-managed rules.
 
 - **Drift** separates distribution changes from monitor health. **High PSI**
   means a feature reached the high threshold. **Widespread** means at least
-  40% reached the warning threshold with none reaching high. **High-risk gap**
+  40% reached the warning threshold with none reaching high. **High + widespread**
+  means both hold. **High-risk gap**
   shows the signed change from the model baseline, highlighted at ±10 percentage
   points. These are snapshot values. [Drift alerts](#drift-alerts) require a
   sustained change. A healthy monitor can report drift.
@@ -41,7 +43,9 @@ folder UID for the four Grafana-managed rules.
   windows. The PSI chart ranks the latest values for `requested_amount`,
   `employees`, `annual_revenue`, `revenue_per_employee`, and
   `requested_to_revenue` against the Reference dataset, alongside the warning
-  and high thresholds. **Drifted feature share**
+  and high thresholds. **Feature drift breakdown** shows all five features
+  side by side with PSI, KS statistic, and KS p-value for the latest ready
+  snapshot. **Drifted feature share**
   (`wcrs_monitor_drifted_features_share`) shows the percentage of features
   reaching the PSI warning threshold over time, with a 40% reference line for
   the alert condition based on share. Both charts require a fresh, successful
@@ -54,7 +58,8 @@ folder UID for the four Grafana-managed rules.
   (`wcrs_monitor_prediction_baseline_available`) explains why a comparison may
   be unavailable. These predictions are independent of repayment outcomes.
   Expand **Drift diagnostics** for observation history, deployment identifiers,
-  thresholds, KS statistics and p-values, and monitor logs.
+  thresholds, historical KS statistics and p-values (with a `p = 0.05` guide),
+  and monitor logs.
 - **Scoring** summarizes live predictions (`wcrs_predictions_total`), high-risk
   share, scoring errors, and idempotent replays for the selected time range.
   Prediction totals exclude raw predictions and replays. The charts show
@@ -68,23 +73,27 @@ folder UID for the four Grafana-managed rules.
 - **Service** shows whether VictoriaMetrics could scrape the API. Check
   `/health/ready` separately for readiness. Traffic and in-flight panels exclude
   `/metrics` and `/health/*` so probes cannot make an idle API look busy.
-  HTTP status rates, p50/p95/p99 latency, and 5xx/4xx errors include all routes.
+  HTTP status rates, p50/p95/p99 latency (with a `500 ms` p95 warning guide),
+  and 5xx/4xx errors include all routes and are labeled accordingly.
   Use the recent `level:error` logs to investigate failures.
 
 ## Initial alert conditions
 
-See [operations](operations.md) for runtime timeouts, recovery procedures, and
-the AWS deployment mapping, and the
-[service API specification](agents/tasks/service-api/spec.md#initial-alert-conditions).
-Revisit thresholds after measuring production traffic.
+Grafana provisions these rules on startup from
+[service-scoring-alerts.yaml](../docker/grafana/provisioning/alerting/service-scoring-alerts.yaml)
+(`folder: Alert rules`, evaluation interval `10s`). See [operations](operations.md)
+for runtime timeouts, recovery procedures, and the AWS deployment mapping, and
+the [service API specification](agents/tasks/service-api/spec.md#initial-alert-conditions).
+Revisit thresholds after measuring production traffic and configure external
+contact points before production use.
 
-| Severity | Condition | Query or filter |
-| --- | --- | --- |
-| Critical | No ready instance for one minute | `/health/ready` fails or `absent(up{job="wcrs-api"} == 1)` for `1m` |
-| Critical | No usable active deployment | `absent(wcrs_active_model_info == 1)` (paired with `_msg:model_loading_failed`) |
-| High | Failed scoring with `fast_review_required=true` | VictoriaLogs: `service:wcrs-api _msg:scoring_failed fast_review_required:true` |
-| High | Over 1% failed attempts over 5m (`>= 100` attempts) | `(sum(increase(wcrs_scoring_attempts_total{status="error"}[5m])) / sum(increase(wcrs_scoring_attempts_total[5m]))) > 0.01 and sum(increase(wcrs_scoring_attempts_total[5m])) >= 100` |
-| Warning | HTTP p95 above 500 ms for 5m | `histogram_quantile(0.95, sum by (le) (rate(wcrs_http_request_duration_seconds_bucket[5m]))) > 0.5` |
+| Rule UID | Severity | Condition | `for` | Query or filter |
+| --- | --- | --- | --- | --- |
+| `wcrs-api-down` | Critical | No ready instance for one minute | `1m` | `/health/ready` fails or `absent(up{job="wcrs-api"} == 1)` (`or max(up) == bool 0`) |
+| `wcrs-api-no-active-model` | Critical | No usable active deployment | `1m` | `absent(wcrs_active_model_info == 1)` while `up{job="wcrs-api"} == 1` (paired with `_msg:model_loading_failed`) |
+| `wcrs-scoring-rush-review-failed` | High | Failed scoring with `fast_review_required=true` | `0s` | VictoriaLogs: `service:wcrs-api _msg:scoring_failed fast_review_required:true` |
+| `wcrs-scoring-error-rate-high` | High | Over 1% failed attempts over 5m (`>= 100` attempts) | `1m` | `(sum(increase(wcrs_scoring_attempts_total{status="error"}[5m])) / sum(increase(wcrs_scoring_attempts_total[5m]))) > 0.01 and sum(increase(wcrs_scoring_attempts_total[5m])) >= 100` |
+| `wcrs-api-http-p95-high` | Warning | HTTP p95 above 500 ms for 5m | `5m` | `histogram_quantile(0.95, sum by (le) (rate(wcrs_http_request_duration_seconds_bucket[5m]))) > 0.5` |
 
 ### Failed rush review log filter
 
@@ -140,12 +149,17 @@ Grafana provisions sustained drift rules on startup from
 | `wcrs-drift-feature-sustained` | Warning | `wcrs_monitor_drifted_features_share >= 0.4` or `max(wcrs_monitor_feature_psi) >= max(wcrs_monitor_psi_high_threshold)` (`0.25` default, `or` union per ready deployment) | `1m` | `OK` |
 | `wcrs-drift-prediction-sustained` | Warning | `abs(wcrs_monitor_prediction_high_risk_share_change_pp) >= 10` (with `wcrs_monitor_prediction_baseline_available == 1`) | `1m` | `OK` |
 
-- **Ready, successful, fresh window gating**: every drift query multiplies by
+- **Active, ready, successful, fresh window gating**: every drift query
+  multiplies by `wcrs_monitor_deployment_active == 1` and
   `wcrs_monitor_window_ready == 1` (matched per `(deployment_id, model_version)`),
-  `max(wcrs_monitor_evaluation_status) == 1`, and freshness
-  `(time() - max(wcrs_monitor_last_success_timestamp_seconds)) <= (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)`.
-  `noDataState: OK` guarantees `empty`, `collecting`, failed, stale, or
-  baseline-unavailable windows never fire drift alerts.
+  `max(up{job="wcrs-monitor"}) == 1`, `max(wcrs_monitor_evaluation_status) == 1`,
+  and freshness
+  `(time() - max(wcrs_monitor_last_success_timestamp_seconds)) <= (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)`
+  using `* on() group_left()` so firing alerts preserve `deployment_id`,
+  `model_version`, and `dataset_version` labels and never fail during
+  multi-deployment rollouts. `noDataState: OK` guarantees `empty`, `collecting`,
+  retired, down, failed, stale, or baseline-unavailable windows never fire drift
+  alerts.
 - **Persistence (`for: 1m`)**: conditions must hold across 6 consecutive `10s`
   Grafana evaluations before firing.
 - **KS diagnosis**: when either drift alert fires, open **Drift** in **WCRS

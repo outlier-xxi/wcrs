@@ -28,9 +28,11 @@ groups:
                     (max by (deployment_id, model_version, dataset_version) (wcrs_monitor_feature_psi) >= on() group_left() max(wcrs_monitor_psi_high_threshold))
                   ) > bool 0
                 )
+                * on(deployment_id, model_version) group_left() (max by (deployment_id, model_version) (wcrs_monitor_deployment_active) == bool 1)
                 * on(deployment_id, model_version) group_left() (max by (deployment_id, model_version) (wcrs_monitor_window_ready) == bool 1)
-                * on() (max(wcrs_monitor_evaluation_status) == bool 1)
-                * on() (
+                * on() group_left() (max(up{job="wcrs-monitor"}) == bool 1)
+                * on() group_left() (max(wcrs_monitor_evaluation_status) == bool 1)
+                * on() group_left() (
                   (time() - max(wcrs_monitor_last_success_timestamp_seconds))
                   <= bool (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)
                 )
@@ -70,16 +72,18 @@ groups:
         annotations:
           __dashboardUid__: wcrs-drift-overview
           __panelId__: "13"
-          summary: Sustained feature drift detected in ready window
+          summary: Sustained feature drift detected in active ready window
           description: >
-            A fresh, successful, ready drift-monitor window exceeded feature PSI
+            Active deployment {{ $labels.deployment_id }} (model {{ $labels.model_version }},
+            reference dataset {{ $labels.dataset_version }}) exceeded feature PSI
             thresholds (wcrs_monitor_drifted_features_share >= 0.4 or
             wcrs_monitor_feature_psi >= wcrs_monitor_psi_high_threshold) for at
-            least 1m. Open Drift in WCRS Overview and inspect per-feature
+            least 1m in a fresh, successful, ready window. Open Drift in WCRS
+            Overview and inspect the Feature drift breakdown table, per-feature
             PSI, KS statistic (wcrs_monitor_feature_ks_statistic), and KS
-            p-value (wcrs_monitor_feature_ks_pvalue) panels across
-            requested_amount, employees, annual_revenue, revenue_per_employee,
-            and requested_to_revenue to diagnose which features shifted.
+            p-value (wcrs_monitor_feature_ks_pvalue) across requested_amount,
+            employees, annual_revenue, revenue_per_employee, and
+            requested_to_revenue to diagnose which features shifted.
         labels:
           severity: warning
           service: wcrs-monitor
@@ -102,9 +106,11 @@ groups:
               expr: >
                 (abs(max by (deployment_id, model_version, dataset_version) (wcrs_monitor_prediction_high_risk_share_change_pp)) >= bool 10)
                 * on(deployment_id, model_version, dataset_version) (max by (deployment_id, model_version, dataset_version) (wcrs_monitor_prediction_baseline_available) == bool 1)
+                * on(deployment_id, model_version) group_left() (max by (deployment_id, model_version) (wcrs_monitor_deployment_active) == bool 1)
                 * on(deployment_id, model_version) group_left() (max by (deployment_id, model_version) (wcrs_monitor_window_ready) == bool 1)
-                * on() (max(wcrs_monitor_evaluation_status) == bool 1)
-                * on() (
+                * on() group_left() (max(up{job="wcrs-monitor"}) == bool 1)
+                * on() group_left() (max(wcrs_monitor_evaluation_status) == bool 1)
+                * on() group_left() (
                   (time() - max(wcrs_monitor_last_success_timestamp_seconds))
                   <= bool (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)
                 )
@@ -144,15 +150,17 @@ groups:
         annotations:
           __dashboardUid__: wcrs-drift-overview
           __panelId__: "29"
-          summary: Sustained prediction high-risk share drift detected
+          summary: Sustained prediction high-risk share drift detected in active ready window
           description: >
-            A fresh, successful, ready drift-monitor window with an available
-            offline baseline shifted by at least 10 percentage points
+            Active deployment {{ $labels.deployment_id }} (model {{ $labels.model_version }},
+            reference dataset {{ $labels.dataset_version }}) shifted live
+            high-risk prediction share by at least 10 percentage points
             (abs(wcrs_monitor_prediction_high_risk_share_change_pp) >= 10) for
             at least 1m. Compare live vs baseline high-risk share and inspect
-            per-feature PSI, KS statistic, and KS p-value in the Drift section of
-            WCRS Overview to diagnose input feature drift vs model output
-            shift (prediction metrics are independent of repayment outcomes).
+            the Feature drift breakdown table, per-feature PSI, KS statistic,
+            and KS p-value in the Drift section of WCRS Overview to diagnose
+            input feature drift vs model output shift (prediction metrics are
+            independent of repayment outcomes).
         labels:
           severity: warning
           service: wcrs-monitor

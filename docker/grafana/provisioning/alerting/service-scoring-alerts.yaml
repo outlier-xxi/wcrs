@@ -1,0 +1,330 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: wcrs-service-scoring
+    folder: Alert rules
+    interval: 10s
+    rules:
+      - uid: wcrs-api-down
+        title: WCRS API Target Down
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: victoriametrics
+            model:
+              datasource:
+                type: prometheus
+                uid: victoriametrics
+              editorMode: code
+              expr: >
+                absent(up{job="wcrs-api"} == 1)
+                or (max(up{job="wcrs-api"}) == bool 0)
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - B
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: B
+              type: threshold
+        noDataState: Alerting
+        executionErrorState: Alerting
+        for: 1m
+        annotations:
+          __dashboardUid__: wcrs-drift-overview
+          __panelId__: "211"
+          summary: WCRS API target is unreachable or missing from scrapes
+          description: >
+            VictoriaMetrics has no healthy scrape for job="wcrs-api" for at
+            least 1m. Check container status, /health/ready, and API logs in the
+            Service section of WCRS Overview.
+        labels:
+          severity: critical
+          service: wcrs-api
+        isPaused: false
+
+      - uid: wcrs-api-no-active-model
+        title: WCRS API No Active Model Deployment
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: victoriametrics
+            model:
+              datasource:
+                type: prometheus
+                uid: victoriametrics
+              editorMode: code
+              expr: >
+                (
+                  absent(wcrs_active_model_info == 1)
+                  or (max(wcrs_active_model_info) == bool 0)
+                )
+                * on() (max(up{job="wcrs-api"}) == bool 1)
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - B
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: B
+              type: threshold
+        noDataState: OK
+        executionErrorState: Alerting
+        for: 1m
+        annotations:
+          __dashboardUid__: wcrs-drift-overview
+          __panelId__: "101"
+          summary: WCRS API has no usable active model deployment
+          description: >
+            The wcrs-api target is reachable, but wcrs_active_model_info == 1 is
+            absent for at least 1m. Inspect VictoriaLogs for
+            _msg:model_loading_failed and deploy or roll back a verified model
+            version via POST /api/v1/scoring/model-deployments.
+        labels:
+          severity: critical
+          service: wcrs-api
+        isPaused: false
+
+      - uid: wcrs-scoring-error-rate-high
+        title: WCRS Scoring Error Rate High
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: victoriametrics
+            model:
+              datasource:
+                type: prometheus
+                uid: victoriametrics
+              editorMode: code
+              expr: >
+                (
+                  sum(increase(wcrs_scoring_attempts_total{status="error"}[5m]))
+                  / sum(increase(wcrs_scoring_attempts_total[5m]))
+                ) > 0.01
+                and sum(increase(wcrs_scoring_attempts_total[5m])) >= 100
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - B
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: B
+              type: threshold
+        noDataState: OK
+        executionErrorState: Alerting
+        for: 1m
+        annotations:
+          __dashboardUid__: wcrs-drift-overview
+          __panelId__: "111"
+          summary: Live scoring error rate exceeded 1% over 5m
+          description: >
+            More than 1% of live scoring attempts failed over the last 5m with
+            at least 100 total attempts. Open Scoring diagnostics in WCRS
+            Overview to inspect Errors by code and API error logs.
+        labels:
+          severity: high
+          service: wcrs-api
+        isPaused: false
+
+      - uid: wcrs-scoring-rush-review-failed
+        title: WCRS Failed Rush Review Scoring
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: victorialogs
+            model:
+              datasource:
+                type: victoriametrics-logs-datasource
+                uid: victorialogs
+              editorMode: code
+              expr: >
+                service:wcrs-api _msg:scoring_failed fast_review_required:true
+                | stats count() as failed
+              queryType: stats
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - B
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: B
+              type: threshold
+        noDataState: OK
+        executionErrorState: Alerting
+        for: 0s
+        annotations:
+          __dashboardUid__: wcrs-drift-overview
+          __panelId__: "210"
+          summary: One or more rush-review scoring attempts failed
+          description: >
+            At least one scoring_failed log event with fast_review_required=true
+            occurred in the last 5m. Inspect API error logs in WCRS Overview or
+            query VictoriaLogs with:
+            service:wcrs-api _msg:scoring_failed fast_review_required:true
+        labels:
+          severity: high
+          service: wcrs-api
+        isPaused: false
+
+      - uid: wcrs-api-http-p95-high
+        title: WCRS API HTTP p95 Latency High
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: victoriametrics
+            model:
+              datasource:
+                type: prometheus
+                uid: victoriametrics
+              editorMode: code
+              expr: >
+                histogram_quantile(
+                  0.95,
+                  sum by (le) (rate(wcrs_http_request_duration_seconds_bucket[5m]))
+                ) > 0.5
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - B
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: B
+              type: threshold
+        noDataState: OK
+        executionErrorState: Alerting
+        for: 5m
+        annotations:
+          __dashboardUid__: wcrs-drift-overview
+          __panelId__: "207"
+          summary: WCRS API HTTP p95 latency exceeded 500 ms for 5m
+          description: >
+            HTTP request duration p95 across all routes exceeded 500 ms over a
+            5m window for 5m continuously. Compare HTTP latency and Model
+            latency in WCRS Overview to separate database/network overhead from
+            model execution time.
+        labels:
+          severity: warning
+          service: wcrs-api
+        isPaused: false

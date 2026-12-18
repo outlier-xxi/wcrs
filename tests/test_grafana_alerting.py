@@ -32,6 +32,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 ALERTING_DIR = REPO_ROOT / "docker/grafana/provisioning/alerting"
 MONITOR_HEALTH_ALERTS_YAML = ALERTING_DIR / "monitor-health.yaml"
 DRIFT_ALERTS_YAML = ALERTING_DIR / "drift-alerts.yaml"
+SERVICE_SCORING_ALERTS_YAML = ALERTING_DIR / "service-scoring-alerts.yaml"
 
 
 def _parse_scalar(raw: str) -> object:
@@ -925,11 +926,16 @@ def test_provisioned_drift_alerts_cover_feature_and_prediction_gating() -> None:
     assert "max(wcrs_monitor_psi_high_threshold)" in feature_expr
     assert "+ on(" not in feature_expr
     assert " or " in feature_expr
+    assert "wcrs_monitor_deployment_active" in feature_expr
     assert "wcrs_monitor_window_ready" in feature_expr
+    assert 'up{job="wcrs-monitor"}' in feature_expr
     assert "wcrs_monitor_evaluation_status" in feature_expr
     assert "wcrs_monitor_last_success_timestamp_seconds" in feature_expr
     assert "wcrs_monitor_evaluation_interval_seconds" in feature_expr
     assert "2 * max(wcrs_monitor_evaluation_interval_seconds) + 30" in feature_expr
+    # Scalar gates must preserve deployment/model/dataset labels and allow >1 series.
+    assert "* on() (" not in feature_expr
+    assert "* on() group_left()" in feature_expr
     feature_desc = str(feature_rule["annotations"]["description"])
     assert "ks" in feature_desc.lower()
     assert "WCRS Overview" in feature_desc
@@ -947,11 +953,15 @@ def test_provisioned_drift_alerts_cover_feature_and_prediction_gating() -> None:
     assert "abs(" in pred_expr
     assert "10" in pred_expr
     assert "wcrs_monitor_prediction_baseline_available" in pred_expr
+    assert "wcrs_monitor_deployment_active" in pred_expr
     assert "wcrs_monitor_window_ready" in pred_expr
+    assert 'up{job="wcrs-monitor"}' in pred_expr
     assert "wcrs_monitor_evaluation_status" in pred_expr
     assert "wcrs_monitor_last_success_timestamp_seconds" in pred_expr
     assert "wcrs_monitor_evaluation_interval_seconds" in pred_expr
     assert "2 * max(wcrs_monitor_evaluation_interval_seconds) + 30" in pred_expr
+    assert "* on() (" not in pred_expr
+    assert "* on() group_left()" in pred_expr
     pred_desc = str(pred_rule["annotations"]["description"])
     assert "ks" in pred_desc.lower()
     assert "WCRS Overview" in pred_desc
@@ -1097,3 +1107,80 @@ def test_feature_drift_alerts_when_share_suppressed_or_custom_threshold_exceeded
         )
         == 1.0
     )
+
+
+def test_provisioned_service_and_scoring_alerts_cover_initial_conditions() -> None:
+    """Provision Grafana unified alerts for API availability, active model, scoring errors, and latency."""
+    assert SERVICE_SCORING_ALERTS_YAML.is_file()
+    doc = _load_yaml(SERVICE_SCORING_ALERTS_YAML.read_text(encoding="utf-8"))
+    assert isinstance(doc, dict)
+    assert doc["apiVersion"] == 1
+
+    groups = doc["groups"]
+    assert isinstance(groups, list) and len(groups) == 1
+    group = groups[0]
+    assert group["orgId"] == 1
+    assert group["folder"] == "Alert rules"
+    assert group["name"] == "wcrs-service-scoring"
+    assert group["interval"] == "10s"
+
+    rules = {rule["uid"]: rule for rule in group["rules"]}
+    assert set(rules.keys()) == {
+        "wcrs-api-down",
+        "wcrs-api-no-active-model",
+        "wcrs-scoring-error-rate-high",
+        "wcrs-scoring-rush-review-failed",
+        "wcrs-api-http-p95-high",
+    }
+
+    for rule in rules.values():
+        assert rule["isPaused"] is False
+        assert rule["annotations"]["__dashboardUid__"] == "wcrs-drift-overview"
+
+    api_down = rules["wcrs-api-down"]
+    assert api_down["labels"]["severity"] == "critical"
+    assert api_down["noDataState"] == "Alerting"
+    assert api_down["for"] == "1m"
+    assert api_down["annotations"]["__panelId__"] == "211"
+    api_down_expr = api_down["data"][0]["model"]["expr"]
+    assert 'absent(up{job="wcrs-api"} == 1)' in api_down_expr
+    assert 'max(up{job="wcrs-api"}) == bool 0' in api_down_expr
+
+    no_model = rules["wcrs-api-no-active-model"]
+    assert no_model["labels"]["severity"] == "critical"
+    assert no_model["noDataState"] == "OK"
+    assert no_model["for"] == "1m"
+    assert no_model["annotations"]["__panelId__"] == "101"
+    no_model_expr = no_model["data"][0]["model"]["expr"]
+    assert "absent(wcrs_active_model_info == 1)" in no_model_expr
+    assert 'up{job="wcrs-api"}' in no_model_expr
+
+    err_rate = rules["wcrs-scoring-error-rate-high"]
+    assert err_rate["labels"]["severity"] == "high"
+    assert err_rate["noDataState"] == "OK"
+    assert err_rate["for"] == "1m"
+    assert err_rate["annotations"]["__panelId__"] == "111"
+    err_rate_expr = err_rate["data"][0]["model"]["expr"]
+    assert 'wcrs_scoring_attempts_total{status="error"}' in err_rate_expr
+    assert "0.01" in err_rate_expr
+    assert "100" in err_rate_expr
+
+    rush = rules["wcrs-scoring-rush-review-failed"]
+    assert rush["labels"]["severity"] == "high"
+    assert rush["noDataState"] == "OK"
+    assert rush["for"] == "0s"
+    assert rush["annotations"]["__panelId__"] == "210"
+    assert rush["data"][0]["datasourceUid"] == "victorialogs"
+    rush_expr = rush["data"][0]["model"]["expr"]
+    assert "_msg:scoring_failed" in rush_expr
+    assert "fast_review_required:true" in rush_expr
+
+    p95 = rules["wcrs-api-http-p95-high"]
+    assert p95["labels"]["severity"] == "warning"
+    assert p95["noDataState"] == "OK"
+    assert p95["for"] == "5m"
+    assert p95["annotations"]["__panelId__"] == "207"
+    p95_expr = p95["data"][0]["model"]["expr"]
+    assert "wcrs_http_request_duration_seconds_bucket" in p95_expr
+    assert "0.95" in p95_expr
+    assert "0.5" in p95_expr
