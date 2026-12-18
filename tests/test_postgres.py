@@ -83,6 +83,11 @@ async def verify_seed(db: AsyncConnection) -> None:
     assert await seed_companies(db) == (0, 0)
     assert await db.scalar(sa.select(Company.name).where(changed)) == "New name"
 
+    for table in (Company, CompanyDetails, Model, ModelDeployment):
+        uuids = (await db.scalars(sa.select(table.uuid))).all()
+        assert len(set(uuids)) == len(uuids)
+        assert all(val.version == 7 for val in uuids)
+
 
 async def verify_model(db: AsyncConnection) -> None:
     """Check the deployed version, artifact digest and prototype parity."""
@@ -113,7 +118,7 @@ async def verify_model(db: AsyncConnection) -> None:
 
 
 async def verify_privileges(db: AsyncConnection) -> None:
-    """Check table privileges and try unauthorized changes to history."""
+    """Check table privileges and try unauthorized changes to history or registry."""
     for table in Base.metadata.tables.values():
         for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"):
             allowed = (
@@ -126,6 +131,9 @@ async def verify_privileges(db: AsyncConnection) -> None:
                         "company_details",
                         "scoring_submissions",
                         "scoring_results",
+                        "models",
+                        "model_versions",
+                        "model_deployments",
                     }
                 )
                 or (privilege == "UPDATE" and table.name == "companies")
@@ -139,9 +147,20 @@ async def verify_privileges(db: AsyncConnection) -> None:
     with pytest.raises(sa.exc.DBAPIError, match="permission denied"):
         async with db.begin_nested():
             await db.execute(sa.update(CompanyDetails).values(employees=10))
-    for table in (ScoringSubmission.__table__, ScoringResult.__table__):
+    for table in (
+        ScoringSubmission.__table__,
+        ScoringResult.__table__,
+        Model.__table__,
+        ModelVersion.__table__,
+        ModelDeployment.__table__,
+    ):
+        timestamp_column = (
+            table.c.deployed_at
+            if table is ModelDeployment.__table__
+            else table.c.created_at
+        )
         for operation in (
-            sa.update(table).values(created_at=sa.func.now()),
+            sa.update(table).values({timestamp_column.name: sa.func.now()}),
             sa.delete(table),
             sa.DDL("TRUNCATE %(table)s").against(table),
         ):

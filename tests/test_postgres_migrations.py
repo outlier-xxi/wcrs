@@ -2,18 +2,21 @@
 
 import asyncio
 import os
+import subprocess
+import sys
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from subprocess import CalledProcessError
 from typing import Any, NamedTuple
-from uuid import uuid7
+from uuid import uuid4, uuid7
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
-from src.db.models import CompanyDetails, ModelDeployment
+from src.db.models import Base, CompanyDetails, ModelDeployment
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("WCRS_TEST_POSTGRES") != "1",
@@ -205,3 +208,460 @@ def test_downgrade_refuses_repeated_upstream_application(
         "multiple submissions for the same upstream Application" in failure.value.stderr
     )
     assert asyncio.run(fetch_history(url, SUBMISSION_NAMES)) == original
+
+
+@asynccontextmanager
+async def migrator_transaction(
+    url: sa.URL, postgres_test_settings: Any
+) -> AsyncIterator[AsyncConnection]:
+    """Open and close a migrator-role transaction."""
+    migrator_url = url.set(
+        username="wcrs_migrator",
+        password=postgres_test_settings.migrator_password.get_secret_value(),
+    )
+    async with transaction(migrator_url) as db:
+        yield db
+
+
+async def reflect_metadata(db: AsyncConnection) -> sa.MetaData:
+    """Reflect all tables visible in the current database schema."""
+
+    def reflect(connection: sa.Connection) -> sa.MetaData:
+        metadata = sa.MetaData()
+        metadata.reflect(bind=connection)
+        return metadata
+
+    return await db.run_sync(reflect)
+
+
+def run_alembic_check(url: sa.URL, postgres_test_settings: Any) -> None:
+    """Assert Alembic detects no metadata drift against Base.metadata."""
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "check"],
+        cwd=Path(__file__).resolve().parents[1],
+        env=os.environ
+        | {
+            "DB_HOST": str(url.host),
+            "DB_PORT": str(url.port),
+            "DB_NAME": str(url.database),
+            "DB_USER": "wcrs_migrator",
+            "DB_PASSWORD": postgres_test_settings.migrator_password.get_secret_value(),
+        },
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+
+def test_0006_backfills_public_uuids_and_matches_metadata(
+    postgres_database_url: sa.URL,
+    postgres_test_settings: Any,
+    run_postgres_migration: Callable[[str, str], None],
+) -> None:
+    """Backfill unique UUIDv7s on upgrade to 0006, keep history, and match Base."""
+    url = postgres_database_url
+    run_postgres_migration("upgrade", "0005")
+
+    async def populate_0005() -> tuple[list[dict[str, Any]], int, int]:
+        async with migrator_transaction(url, postgres_test_settings) as db:
+            tables = (await reflect_metadata(db)).tables
+            model_id = await db.scalar(
+                tables["models"]
+                .insert()
+                .values(name="Second test model", family="heuristic")
+                .returning(tables["models"].c.id)
+            )
+            version_id = await db.scalar(
+                tables["model_versions"]
+                .insert()
+                .values(
+                    model_id=model_id,
+                    implementation="src.scoring.heuristic.HeuristicRiskModel",
+                    code_version="b096312b22570259027a8ee147d312bffec8d7ca",
+                    params={
+                        "revenue_per_employee_floor": "45000",
+                        "requested_to_revenue_ceiling": "0.15",
+                    },
+                    artifact_hash=bytes(range(32)),
+                    artifact_format="json",
+                    training_dataset_version="0.0.1",
+                )
+                .returning(tables["model_versions"].c.id)
+            )
+            deployment_id = await db.scalar(
+                tables["model_deployments"]
+                .insert()
+                .values(model_version_id=version_id)
+                .returning(tables["model_deployments"].c.id)
+            )
+        history = await record_history(url, SUBMISSION_NAMES, "app-0005")
+        return history, model_id, deployment_id
+
+    original_history, extra_model_id, extra_deployment_id = asyncio.run(populate_0005())
+
+    run_postgres_migration("upgrade", "head")
+    assert asyncio.run(fetch_history(url, SUBMISSION_NAMES)) == original_history
+
+    async def verify_uuids_and_comments() -> None:
+        async with transaction(url) as db:
+            reflected = await reflect_metadata(db)
+            for table_name, expected_min_rows in [
+                ("companies", 139),
+                ("company_details", 139),
+                ("models", 2),
+                ("model_deployments", 2),
+            ]:
+                table = reflected.tables[table_name]
+                assert "uuid" in table.c
+                assert table.c.uuid.nullable is False
+                uuids = (await db.scalars(sa.select(table.c.uuid))).all()
+                assert len(uuids) >= expected_min_rows
+                assert len(set(uuids)) == len(uuids)
+                assert all(val.version == 7 for val in uuids)
+
+            # Verify comments match Base.metadata across all tables and columns.
+            for table_name, expected_table in Base.metadata.tables.items():
+                actual_table = reflected.tables[table_name]
+                assert actual_table.comment == expected_table.comment
+                for col in expected_table.columns:
+                    assert actual_table.c[col.name].comment == col.comment
+
+            # Verify new insert defaults produce UUIDv7 and constraints reject UUIDv4/dups.
+            region_id = await db.scalar(sa.select(reflected.tables["regions"].c.id).limit(1))
+            sector_id = await db.scalar(sa.select(reflected.tables["sectors"].c.id).limit(1))
+            companies = reflected.tables["companies"]
+            details = reflected.tables["company_details"]
+            new_company_id, new_company_uuid = (
+                await db.execute(
+                    companies.insert()
+                    .values(
+                        tax_id="B99999999",
+                        name="Inserted Co",
+                        region_id=region_id,
+                        sector_id=sector_id,
+                    )
+                    .returning(companies.c.id, companies.c.uuid)
+                )
+            ).one()
+            assert new_company_uuid.version == 7
+            new_details_uuid = await db.scalar(
+                details.insert()
+                .values(
+                    company_id=new_company_id,
+                    effective_at=datetime(2026, 2, 1, tzinfo=UTC),
+                    employees=10,
+                    annual_revenue=100000,
+                    currency="EUR",
+                    source="internal",
+                )
+                .returning(details.c.uuid)
+            )
+            assert new_details_uuid.version == 7
+
+            for bad_insert in (
+                companies.insert().values(
+                    uuid=uuid4(),
+                    tax_id="B99999998",
+                    name="Bad UUID Co",
+                    region_id=region_id,
+                    sector_id=sector_id,
+                ),
+                companies.insert().values(
+                    uuid=new_company_uuid,
+                    tax_id="B99999997",
+                    name="Dup UUID Co",
+                    region_id=region_id,
+                    sector_id=sector_id,
+                ),
+                details.insert().values(
+                    uuid=uuid4(),
+                    company_id=new_company_id,
+                    effective_at=datetime(2026, 2, 2, tzinfo=UTC),
+                    employees=5,
+                    annual_revenue=50000,
+                    currency="EUR",
+                    source="internal",
+                ),
+                details.insert().values(
+                    uuid=new_details_uuid,
+                    company_id=new_company_id,
+                    effective_at=datetime(2026, 2, 3, tzinfo=UTC),
+                    employees=5,
+                    annual_revenue=50000,
+                    currency="EUR",
+                    source="internal",
+                ),
+            ):
+                with pytest.raises(sa.exc.IntegrityError):
+                    async with db.begin_nested():
+                        await db.execute(bad_insert)
+
+            # Verify joins using existing internal keys still work cleanly.
+            joined = await db.execute(
+                sa.select(
+                    reflected.tables["models"].c.uuid,
+                    reflected.tables["model_deployments"].c.uuid,
+                )
+                .select_from(
+                    reflected.tables["models"]
+                    .join(reflected.tables["model_versions"])
+                    .join(reflected.tables["model_deployments"])
+                )
+                .where(
+                    reflected.tables["models"].c.id == extra_model_id,
+                    reflected.tables["model_deployments"].c.id == extra_deployment_id,
+                )
+            )
+            model_uuid, deployment_uuid = joined.one()
+            assert model_uuid.version == 7
+            assert deployment_uuid.version == 7
+
+    asyncio.run(verify_uuids_and_comments())
+    run_alembic_check(url, postgres_test_settings)
+
+
+def test_0006_enforces_unique_model_names(
+    isolated_postgres_database: sa.URL,
+    postgres_test_settings: Any,
+) -> None:
+    """Reject duplicate models.name values after upgrading to 0006."""
+    url = isolated_postgres_database
+
+    async def check_unique_name() -> None:
+        async with migrator_transaction(url, postgres_test_settings) as db:
+            models = (await reflect_metadata(db)).tables["models"]
+            with pytest.raises(sa.exc.IntegrityError):
+                async with db.begin_nested():
+                    await db.execute(
+                        models.insert().values(
+                            name="Working capital risk",
+                            family="heuristic",
+                        )
+                    )
+
+    asyncio.run(check_unique_name())
+
+
+def test_0006_upgrade_refuses_duplicate_model_names(
+    postgres_database_url: sa.URL,
+    postgres_test_settings: Any,
+    run_postgres_migration: Callable[[str, str], None],
+) -> None:
+    """Fail cleanly and preserve rows when duplicate models.name rows exist."""
+    url = postgres_database_url
+    run_postgres_migration("upgrade", "0005")
+
+    async def seed_duplicate_models() -> list[dict[str, Any]]:
+        async with migrator_transaction(url, postgres_test_settings) as db:
+            models = (await reflect_metadata(db)).tables["models"]
+            await db.execute(
+                models.insert(),
+                [
+                    {"name": "Duplicate Model", "family": "heuristic"},
+                    {"name": "Duplicate Model", "family": "heuristic"},
+                ],
+            )
+            return [
+                dict(row)
+                for row in (
+                    await db.execute(sa.select(models).order_by(models.c.id))
+                ).mappings()
+            ]
+
+    async def read_models_0005() -> tuple[list[dict[str, Any]], bool]:
+        async with transaction(url) as db:
+            models = (await reflect_metadata(db)).tables["models"]
+            rows = [
+                dict(row)
+                for row in (
+                    await db.execute(sa.select(models).order_by(models.c.id))
+                ).mappings()
+            ]
+            return rows, "uuid" in models.c
+
+    original_models = asyncio.run(seed_duplicate_models())
+
+    with pytest.raises(CalledProcessError) as failure:
+        run_postgres_migration("upgrade", "head")
+
+    assert "Duplicate Model" in failure.value.stderr
+    assert "duplicate" in failure.value.stderr.lower()
+    current_models, has_uuid = asyncio.run(read_models_0005())
+    assert current_models == original_models
+    assert has_uuid is False
+
+
+def test_0006_grants_registry_inserts_and_denies_mutations(
+    isolated_postgres_database: sa.URL,
+) -> None:
+    """Allow wcrs_app INSERT on registry tables while denying updates, deletes, truncates."""
+    url = isolated_postgres_database
+
+    async def check_registry_privileges() -> None:
+        async with transaction(url) as db:
+            for table in Base.metadata.tables.values():
+                for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"):
+                    allowed = (
+                        privilege == "SELECT"
+                        or (
+                            privilege == "INSERT"
+                            and table.name
+                            in {
+                                "companies",
+                                "company_details",
+                                "scoring_submissions",
+                                "scoring_results",
+                                "models",
+                                "model_versions",
+                                "model_deployments",
+                            }
+                        )
+                        or (privilege == "UPDATE" and table.name == "companies")
+                    )
+                    assert (
+                        await db.scalar(
+                            sa.select(
+                                sa.func.has_table_privilege(table.name, privilege)
+                            )
+                        )
+                        == allowed
+                    )
+
+            tables = (await reflect_metadata(db)).tables
+            models = tables["models"]
+            versions = tables["model_versions"]
+            deployments = tables["model_deployments"]
+
+            model_id, model_uuid = (
+                await db.execute(
+                    models.insert()
+                    .values(name="App inserted model", family="heuristic")
+                    .returning(models.c.id, models.c.uuid)
+                )
+            ).one()
+            assert model_uuid.version == 7
+
+            version_id, version_uuid = (
+                await db.execute(
+                    versions.insert()
+                    .values(
+                        model_id=model_id,
+                        implementation="src.scoring.heuristic.HeuristicRiskModel",
+                        code_version="b096312b22570259027a8ee147d312bffec8d7ca",
+                        params={
+                            "revenue_per_employee_floor": "45000",
+                            "requested_to_revenue_ceiling": "0.15",
+                        },
+                        artifact_hash=bytes(range(32)),
+                        artifact_format="json",
+                        training_dataset_version="0.0.1",
+                    )
+                    .returning(versions.c.id, versions.c.version)
+                )
+            ).one()
+            assert version_uuid.version == 7
+
+            deployment_uuid = await db.scalar(
+                deployments.insert()
+                .values(model_version_id=version_id)
+                .returning(deployments.c.uuid)
+            )
+            assert deployment_uuid.version == 7
+
+            for bad_insert in (
+                models.insert().values(
+                    uuid=uuid4(), name="Bad model uuid", family="heuristic"
+                ),
+                models.insert().values(
+                    uuid=model_uuid, name="Dup model uuid", family="heuristic"
+                ),
+                deployments.insert().values(
+                    uuid=uuid4(), model_version_id=version_id
+                ),
+                deployments.insert().values(
+                    uuid=deployment_uuid, model_version_id=version_id
+                ),
+            ):
+                with pytest.raises(sa.exc.IntegrityError):
+                    async with db.begin_nested():
+                        await db.execute(bad_insert)
+
+            for table in (models, versions, deployments):
+                if table is models:
+                    update_stmt = sa.update(table).values(name="Mutated")
+                elif table is versions:
+                    update_stmt = sa.update(table).values(artifact_format="pickle")
+                else:
+                    update_stmt = sa.update(table).values(deployed_at=sa.func.now())
+                for operation in (
+                    update_stmt,
+                    sa.delete(table),
+                    sa.DDL("TRUNCATE %(table)s").against(table),
+                ):
+                    with pytest.raises(sa.exc.DBAPIError, match="permission denied"):
+                        async with db.begin_nested():
+                            await db.execute(operation)
+
+    asyncio.run(check_registry_privileges())
+
+
+def test_0006_downgrade_to_0005_restores_schema_and_privileges(
+    postgres_database_url: sa.URL,
+    postgres_test_settings: Any,
+    run_postgres_migration: Callable[[str, str], None],
+) -> None:
+    """Downgrade cleanly from 0006 to 0005 while preserving records and history."""
+    url = postgres_database_url
+    run_postgres_migration("upgrade", "0005")
+    original_history = asyncio.run(record_history(url, SUBMISSION_NAMES, "app-downgrade"))
+
+    run_postgres_migration("upgrade", "head")
+    run_postgres_migration("downgrade", "0005")
+
+    assert asyncio.run(fetch_history(url, SUBMISSION_NAMES)) == original_history
+
+    async def verify_0005_state() -> None:
+        async with transaction(url) as db:
+            tables = (await reflect_metadata(db)).tables
+            for table_name in (
+                "companies",
+                "company_details",
+                "models",
+                "model_deployments",
+            ):
+                assert "uuid" not in tables[table_name].c
+            for table_name, col_name in (
+                ("scoring_submissions", "uuid"),
+                ("scoring_results", "uuid"),
+                ("model_versions", "version"),
+            ):
+                assert col_name in tables[table_name].c
+            for table_name in ("models", "model_versions", "model_deployments"):
+                assert (
+                    await db.scalar(
+                        sa.select(sa.func.has_table_privilege(table_name, "SELECT"))
+                    )
+                    is True
+                )
+                assert (
+                    await db.scalar(
+                        sa.select(sa.func.has_table_privilege(table_name, "INSERT"))
+                    )
+                    is False
+                )
+
+        async with migrator_transaction(url, postgres_test_settings) as db:
+            models = (await reflect_metadata(db)).tables["models"]
+            async with db.begin_nested() as sp:
+                await db.execute(
+                    models.insert().values(
+                        name="Working capital risk", family="heuristic"
+                    )
+                )
+                await sp.rollback()
+
+    asyncio.run(verify_0005_state())
+
+    # Re-upgrading back to head succeeds and matches Base.metadata.
+    run_postgres_migration("upgrade", "head")
+    run_alembic_check(url, postgres_test_settings)
