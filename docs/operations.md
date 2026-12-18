@@ -18,6 +18,12 @@ Configure the process via environment variables or an ignored `.env` file
   tables (`regions`, `sectors`), `SELECT`/`INSERT`/`UPDATE` on `companies`, and
   append-only `SELECT`/`INSERT` on `company_details`, `scoring_submissions`,
   `scoring_results`, `models`, `model_versions`, and `model_deployments`.
+- **Drift monitor (`wcrs_monitor`)**: read-only role with `SELECT` on
+  `models`, `model_versions`, `model_deployments`, `company_details`,
+  `scoring_submissions`, and `scoring_results`. Runs in a separate long-lived
+  container (`src.monitoring.app:create_monitor_app`) configured by
+  `MONITOR_INTERVAL_SECONDS` (`900` s default), `MONITOR_WINDOW_HOURS` (`24` h
+  default), and `MONITOR_MIN_SAMPLES` (`200` observations default).
 
 ## Validation rules
 

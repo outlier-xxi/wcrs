@@ -15,13 +15,13 @@ uv add <package>           # add a runtime dependency
 
 ## PostgreSQL 18
 
-From the repository root, set distinct `POSTGRES_PASSWORD`, `MIGRATOR_PASSWORD`
-and `APP_PASSWORD` values in the environment or an ignored `.env` file. For a
+From the repository root, set distinct `POSTGRES_PASSWORD`, `MIGRATOR_PASSWORD`,
+`APP_PASSWORD` and `MONITOR_PASSWORD` values in the environment or an ignored `.env` file. For a
 new local environment, generate the file once with the following command.
 
 ```bash
-(umask 077; set -C; printf 'POSTGRES_PASSWORD=%s\nMIGRATOR_PASSWORD=%s\nAPP_PASSWORD=%s\n' \
-  "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env)
+(umask 077; set -C; printf 'POSTGRES_PASSWORD=%s\nMIGRATOR_PASSWORD=%s\nAPP_PASSWORD=%s\nMONITOR_PASSWORD=%s\n' \
+  "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env)
 ```
 
 [Compose](../compose.yaml) binds to localhost on `DB_PORT` (default 5432).
@@ -103,6 +103,7 @@ All host ports bind to `127.0.0.1` and can be overridden in `.env` or the shell:
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `API_PORT` | `8000` | Service API host port |
+| `MONITOR_PORT` | `8001` | Drift monitor host port |
 | `DB_PORT` | `5432` | PostgreSQL host port |
 | `VM_PORT` | `8428` | VictoriaMetrics host port |
 | `VL_PORT` | `9428` | VictoriaLogs host port |

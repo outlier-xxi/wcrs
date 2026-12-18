@@ -16,6 +16,7 @@ def _render_compose_config(**env_overrides: str) -> dict[str, object]:
         "POSTGRES_PASSWORD": "test-postgres-password",
         "MIGRATOR_PASSWORD": "test-migrator-password",
         "APP_PASSWORD": "test-app-password",
+        "MONITOR_PASSWORD": "test-monitor-password",
         **env_overrides,
     }
     result = subprocess.run(
@@ -37,6 +38,7 @@ def test_compose_monitoring_services_and_retention_defaults() -> None:
         "db",
         "migrate",
         "api",
+        "monitor",
         "victoriametrics",
         "victorialogs",
         "fluent-bit",
@@ -170,6 +172,7 @@ def test_monitoring_config_files_wire_api_metrics_logs_and_datasources() -> None
     prometheus_cfg = (REPO_ROOT / "docker/victoriametrics/prometheus.yml").read_text()
     assert "metrics_path: /metrics" in prometheus_cfg
     assert "api:8000" in prometheus_cfg
+    assert "monitor:8001" in prometheus_cfg
 
     fluent_bit_cfg = (REPO_ROOT / "docker/fluent-bit/fluent-bit.conf").read_text()
     parsers_cfg = (REPO_ROOT / "docker/fluent-bit/parsers.conf").read_text()
@@ -193,4 +196,49 @@ def test_monitoring_config_files_wire_api_metrics_logs_and_datasources() -> None
     assert "name: VictoriaLogs" in datasources_cfg
     assert "type: victoriametrics-logs-datasource" in datasources_cfg
     assert "url: http://victorialogs:9428" in datasources_cfg
+
+
+def test_monitor_service_wired_with_readonly_role_and_independent_of_api() -> None:
+    """Wire monitor container with wcrs_monitor, configurable window settings, and no API coupling."""
+    config = _render_compose_config()
+    monitor = config["services"]["monitor"]
+    assert set(monitor.get("depends_on", {}).keys()) == {"migrate"}
+    assert set(config["services"]["api"].get("depends_on", {}).keys()) == {"migrate"}
+
+    env = monitor["environment"]
+    assert env["DB_USER"] == "wcrs_monitor"
+    assert env["DB_PASSWORD"] == "test-monitor-password"
+    assert str(env["MONITOR_INTERVAL_SECONDS"]) == "900"
+    assert str(env["MONITOR_WINDOW_HOURS"]) == "24"
+    assert str(env["MONITOR_MIN_SAMPLES"]) == "200"
+    assert "--no-access-log" in " ".join(monitor["command"])
+    assert "src.monitoring.app:create_monitor_app" in " ".join(monitor["command"])
+
+    logging_cfg = monitor["logging"]
+    assert logging_cfg["driver"] == "fluentd"
+    assert logging_cfg["options"]["tag"] == "wcrs.monitor"
+    assert logging_cfg["options"]["mode"] == "non-blocking"
+    assert logging_cfg["options"]["fluentd-async"] == "true"
+
+    overridden = _render_compose_config(
+        MONITOR_INTERVAL_SECONDS="60",
+        MONITOR_WINDOW_HOURS="12",
+        MONITOR_MIN_SAMPLES="50",
+        MONITOR_PORT="18001",
+    )
+    ov_env = overridden["services"]["monitor"]["environment"]
+    assert str(ov_env["MONITOR_INTERVAL_SECONDS"]) == "60"
+    assert str(ov_env["MONITOR_WINDOW_HOURS"]) == "12"
+    assert str(ov_env["MONITOR_MIN_SAMPLES"]) == "50"
+    assert any(
+        str(p["published"]) == "18001"
+        for p in overridden["services"]["monitor"]["ports"]
+    )
+
+    roles_sql = (REPO_ROOT / "docker/roles.sql").read_text()
+    assert "wcrs_monitor" in roles_sql
+    assert "MONITOR_PASSWORD" in roles_sql
+
+    deploy_compose = (REPO_ROOT / "compose.deploy.yaml").read_text()
+    assert "monitor:" in deploy_compose
 

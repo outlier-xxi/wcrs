@@ -42,6 +42,7 @@ GRAFANA_PORT=13000
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 MIGRATOR_PASSWORD=$(openssl rand -hex 24)
 APP_PASSWORD=$(openssl rand -hex 24)
+MONITOR_PASSWORD=$(openssl rand -hex 24)
 GRAFANA_ADMIN_USER=admin
 GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)
 EOF
@@ -58,6 +59,9 @@ else
     else
       cat "$ENV_FILE" > "$TMP_ENV"
       printf 'BUILD_VERSION=%s\n' "$BUILD_VERSION" >> "$TMP_ENV"
+    fi
+    if ! grep -q '^MONITOR_PASSWORD=' "$TMP_ENV"; then
+      printf 'MONITOR_PASSWORD=%s\n' "$(openssl rand -hex 24)" >> "$TMP_ENV"
     fi
     chmod 600 "$TMP_ENV"
     mv "$TMP_ENV" "$ENV_FILE"
