@@ -320,6 +320,179 @@ def _build_phase_summary(
     return summary
 
 
+def _record_created_submission(
+    body: dict[str, object],
+    *,
+    phase: TrafficPhase,
+    source_system: SourceSystem,
+) -> int:
+    """Log a 201 submission success and return 1 if high_risk else 0."""
+    logger.info(
+        "traffic_submission_succeeded",
+        phase=phase.value,
+        source_system=source_system,
+        submission_id=body.get("submission_id"),
+        result_id=body.get("result_id"),
+        risk_label=body.get("risk_label"),
+        status_code=201,
+    )
+    return 1 if body.get("risk_label") == "high_risk" else 0
+
+
+async def _execute_submission(
+    client: httpx.AsyncClient,
+    item: PlannedSubmission,
+    *,
+    phase: TrafficPhase,
+    company_id: UUID,
+    stop_event: asyncio.Event,
+) -> tuple[int, int, int, int]:
+    """Send one planned submission and optional retry, returning (successes, replays, errors, high_risk)."""
+    idempotency_key = str(uuid7())
+    payload: dict[str, object] = {
+        "source_system": item.application.source_system,
+        "external_application_id": f"SIM-{uuid7()}",
+        "company_id": str(company_id),
+        "requested_amount": format_eur_decimal(item.requested_amount),
+        "currency": "EUR",
+        "fast_review_required": False,
+        "referred_by_partner_channel": False,
+    }
+
+    status_code, body = await _post_submission(
+        client,
+        payload,
+        idempotency_key,
+        phase,
+        item.application.source_system,
+        is_retry=False,
+    )
+
+    successes = 0
+    replays = 0
+    errors = 0
+    high_risk_count = 0
+    initial_succeeded = False
+    is_transient = status_code is None or status_code >= 500
+    will_retry = (item.retry or is_transient) and not stop_event.is_set()
+
+    if status_code == 201 and body is not None:
+        initial_succeeded = True
+        successes += 1
+        high_risk_count += _record_created_submission(
+            body, phase=phase, source_system=item.application.source_system
+        )
+    elif status_code == 200:
+        replays += 1
+    elif not is_transient or not will_retry:
+        # Defer transient error accounting until after any retry finishes.
+        errors += 1
+
+    if will_retry:
+        retry_status, retry_body = await _post_submission(
+            client,
+            payload,
+            idempotency_key,
+            phase,
+            item.application.source_system,
+            is_retry=True,
+        )
+        if retry_status == 200 and retry_body is not None:
+            replays += 1
+            logger.info(
+                "traffic_submission_replayed",
+                phase=phase.value,
+                source_system=item.application.source_system,
+                submission_id=retry_body.get("submission_id"),
+                result_id=retry_body.get("result_id"),
+                status_code=200,
+            )
+        elif (
+            retry_status == 201
+            and retry_body is not None
+            and not initial_succeeded
+        ):
+            successes += 1
+            high_risk_count += _record_created_submission(
+                retry_body, phase=phase, source_system=item.application.source_system
+            )
+        elif is_transient or errors == 0:
+            errors += 1
+
+    return successes, replays, errors, high_risk_count
+
+
+async def _run_phase(
+    client: httpx.AsyncClient,
+    planned_phase: PlannedPhase,
+    *,
+    company_cache: dict[str, UUID],
+    stop_event: asyncio.Event,
+    monotonic_clock: Callable[[], float],
+    started_at: float,
+    run_deadline: float,
+    interval: float,
+    global_index: int,
+) -> tuple[PhaseSummary, int, bool]:
+    """Execute one simulation phase with pacing and return (summary, global_index, stopped_early)."""
+    attempted = 0
+    successes = 0
+    replays = 0
+    errors = 0
+    high_risk_count = 0
+    stopped_early = False
+
+    for item in planned_phase.items:
+        if stop_event.is_set() or monotonic_clock() >= run_deadline:
+            stopped_early = True
+            break
+
+        if global_index > 0:
+            target_time = min(started_at + global_index * interval, run_deadline)
+            delay = target_time - monotonic_clock()
+            if await _wait_for_next_slot(delay, stop_event):
+                stopped_early = True
+                break
+            if monotonic_clock() >= run_deadline:
+                stopped_early = True
+                break
+
+        global_index += 1
+        attempted += 1
+
+        company_id = await _resolve_company_id(
+            client,
+            item.application.tax_id,
+            company_cache,
+            planned_phase.phase,
+        )
+        if company_id is None:
+            errors += 1
+            continue
+
+        item_ok, item_replays, item_errors, item_high_risk = await _execute_submission(
+            client,
+            item,
+            phase=planned_phase.phase,
+            company_id=company_id,
+            stop_event=stop_event,
+        )
+        successes += item_ok
+        replays += item_replays
+        errors += item_errors
+        high_risk_count += item_high_risk
+
+    summary = _build_phase_summary(
+        planned_phase,
+        attempted=attempted,
+        successes=successes,
+        replays=replays,
+        errors=errors,
+        high_risk_count=high_risk_count,
+    )
+    return summary, global_index, stopped_early
+
+
 async def run_traffic(
     config: TrafficConfig,
     *,
@@ -356,129 +529,18 @@ async def run_traffic(
     )
     try:
         for planned_phase in plan:
-            attempted = 0
-            successes = 0
-            replays = 0
-            errors = 0
-            high_risk_count = 0
-
-            for item in planned_phase.items:
-                if active_stop.is_set() or monotonic_clock() >= run_deadline:
-                    stopped_early = True
-                    break
-
-                if global_index > 0:
-                    target_time = min(started_at + global_index * interval, run_deadline)
-                    delay = target_time - monotonic_clock()
-                    if await _wait_for_next_slot(delay, active_stop):
-                        stopped_early = True
-                        break
-                    if monotonic_clock() >= run_deadline:
-                        stopped_early = True
-                        break
-
-                global_index += 1
-                attempted += 1
-
-                company_id = await _resolve_company_id(
-                    active_client,
-                    item.application.tax_id,
-                    company_cache,
-                    planned_phase.phase,
-                )
-                if company_id is None:
-                    errors += 1
-                    continue
-
-                idempotency_key = str(uuid7())
-                payload: dict[str, object] = {
-                    "source_system": item.application.source_system,
-                    "external_application_id": f"SIM-{uuid7()}",
-                    "company_id": str(company_id),
-                    "requested_amount": format_eur_decimal(item.requested_amount),
-                    "currency": "EUR",
-                    "fast_review_required": False,
-                    "referred_by_partner_channel": False,
-                }
-
-                status_code, body = await _post_submission(
-                    active_client,
-                    payload,
-                    idempotency_key,
-                    planned_phase.phase,
-                    item.application.source_system,
-                    is_retry=False,
-                )
-                initial_succeeded = False
-                if status_code == 201 and body is not None:
-                    initial_succeeded = True
-                    successes += 1
-                    if body.get("risk_label") == "high_risk":
-                        high_risk_count += 1
-                    logger.info(
-                        "traffic_submission_succeeded",
-                        phase=planned_phase.phase.value,
-                        source_system=item.application.source_system,
-                        submission_id=body.get("submission_id"),
-                        result_id=body.get("result_id"),
-                        risk_label=body.get("risk_label"),
-                        status_code=201,
-                    )
-                elif status_code == 200:
-                    replays += 1
-                else:
-                    errors += 1
-
-                should_retry_transient = status_code is None or status_code >= 500
-                if (item.retry or should_retry_transient) and not active_stop.is_set():
-                    retry_status, retry_body = await _post_submission(
-                        active_client,
-                        payload,
-                        idempotency_key,
-                        planned_phase.phase,
-                        item.application.source_system,
-                        is_retry=True,
-                    )
-                    if retry_status == 200 and retry_body is not None:
-                        replays += 1
-                        logger.info(
-                            "traffic_submission_replayed",
-                            phase=planned_phase.phase.value,
-                            source_system=item.application.source_system,
-                            submission_id=retry_body.get("submission_id"),
-                            result_id=retry_body.get("result_id"),
-                            status_code=200,
-                        )
-                    elif (
-                        retry_status == 201
-                        and retry_body is not None
-                        and not initial_succeeded
-                    ):
-                        successes += 1
-                        if retry_body.get("risk_label") == "high_risk":
-                            high_risk_count += 1
-                        logger.info(
-                            "traffic_submission_succeeded",
-                            phase=planned_phase.phase.value,
-                            source_system=item.application.source_system,
-                            submission_id=retry_body.get("submission_id"),
-                            result_id=retry_body.get("result_id"),
-                            risk_label=retry_body.get("risk_label"),
-                            status_code=201,
-                        )
-                    else:
-                        errors += 1
-
-            phase_summaries.append(
-                _build_phase_summary(
-                    planned_phase,
-                    attempted=attempted,
-                    successes=successes,
-                    replays=replays,
-                    errors=errors,
-                    high_risk_count=high_risk_count,
-                )
+            summary, global_index, stopped_early = await _run_phase(
+                active_client,
+                planned_phase,
+                company_cache=company_cache,
+                stop_event=active_stop,
+                monotonic_clock=monotonic_clock,
+                started_at=started_at,
+                run_deadline=run_deadline,
+                interval=interval,
+                global_index=global_index,
             )
+            phase_summaries.append(summary)
             if stopped_early:
                 break
     finally:

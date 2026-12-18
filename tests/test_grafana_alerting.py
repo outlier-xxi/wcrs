@@ -555,6 +555,7 @@ def _feature_drift_alert_signal(
         model_version=model_version,
         dataset_version=dataset_version,
     )
+    high_threshold = _sample_value(metrics, "wcrs_monitor_psi_high_threshold")
     psi_values = [
         value
         for labels, value in metrics.get("wcrs_monitor_feature_psi", [])
@@ -562,15 +563,20 @@ def _feature_drift_alert_signal(
         and labels.get("model_version") == model_version
         and labels.get("dataset_version") == dataset_version
     ]
-    if share is None or not psi_values:
+    if share is None and not psi_values:
         # Matches noDataState: OK when ready-window drift series are absent.
         return 0.0
     if eval_status != 1.0 or ready != 1.0 or last_success is None or interval is None:
         return 0.0
     if (now_ts - last_success) > (2.0 * interval + 30.0):
         return 0.0
-    drifted = (share >= 0.4) or (max(psi_values) >= 0.25)
-    return 1.0 if drifted else 0.0
+    share_drifted = share is not None and share >= 0.4
+    psi_drifted = (
+        bool(psi_values)
+        and high_threshold is not None
+        and max(psi_values) >= high_threshold
+    )
+    return 1.0 if (share_drifted or psi_drifted) else 0.0
 
 
 def _prediction_drift_alert_signal(
@@ -911,7 +917,9 @@ def test_provisioned_drift_alerts_cover_feature_and_prediction_gating() -> None:
     assert "wcrs_monitor_drifted_features_share" in feature_expr
     assert "0.4" in feature_expr
     assert "wcrs_monitor_feature_psi" in feature_expr
-    assert "0.25" in feature_expr
+    assert "max(wcrs_monitor_psi_high_threshold)" in feature_expr
+    assert "+ on(" not in feature_expr
+    assert " or " in feature_expr
     assert "wcrs_monitor_window_ready" in feature_expr
     assert "wcrs_monitor_evaluation_status" in feature_expr
     assert "wcrs_monitor_last_success_timestamp_seconds" in feature_expr
@@ -969,3 +977,117 @@ def test_docs_cover_drift_alerts_ks_diagnosis_and_verification_exercise() -> Non
     assert "wcrs-drift-feature-sustained" in ops_content
     assert "wcrs-drift-prediction-sustained" in ops_content
     assert "/home/" not in ops_content
+
+
+def test_feature_drift_alerts_when_share_suppressed_or_custom_threshold_exceeded() -> None:
+    """Alert on single-feature high PSI even when drifted_features_share is suppressed."""
+    dep_id = uuid7()
+    ver_id = uuid7()
+    dep_str = str(dep_id)
+    ver_str = str(ver_id)
+    now = datetime.now(UTC)
+
+    ready = ReadinessSnapshot(
+        evaluated_at=now,
+        window_start=now - timedelta(seconds=90),
+        min_samples=30,
+        deployments=(
+            DeploymentReadiness(
+                deployment_id=dep_id,
+                model_version=ver_id,
+                observation_count=45,
+                min_samples=30,
+                state=ReadinessState.READY,
+                is_ready=True,
+                is_active=True,
+                training_dataset_version="0.0.1",
+            ),
+        ),
+    )
+
+    metrics = MonitorMetrics()
+    metrics.configure(
+        min_samples=30,
+        window_seconds=90.0,
+        interval_seconds=5.0,
+        psi_warning_threshold=0.10,
+        psi_high_threshold=0.25,
+    )
+
+    # 1. Partial evaluation failure suppresses drifted_features_share, but single-feature PSI >= 0.25 alerts.
+    metrics.record_success(
+        ready,
+        succeeded_at=1_700_000_010.0,
+        duration_seconds=0.01,
+        feature_metrics=(
+            FeatureDriftMetric(dep_id, ver_id, "0.0.1", "requested_amount", 0.30, 0.25, 0.01),
+            FeatureDriftMetric(dep_id, ver_id, "0.0.1", "employees", 0.02, 0.03, 0.95),
+        ),
+        drifted_feature_shares=(),
+    )
+    parsed_suppressed_high = _parse_metrics(metrics.render_latest().decode())
+    assert (
+        _feature_drift_alert_signal(
+            parsed_suppressed_high,
+            deployment_id=dep_str,
+            model_version=ver_str,
+            dataset_version="0.0.1",
+            now_ts=1_700_000_015.0,
+        )
+        == 1.0
+    )
+
+    # 2. Suppressed share with PSI below high threshold stays Normal (0.0).
+    metrics.record_success(
+        ready,
+        succeeded_at=1_700_000_020.0,
+        duration_seconds=0.01,
+        feature_metrics=(
+            FeatureDriftMetric(dep_id, ver_id, "0.0.1", "requested_amount", 0.15, 0.12, 0.20),
+        ),
+        drifted_feature_shares=(),
+    )
+    parsed_suppressed_warn = _parse_metrics(metrics.render_latest().decode())
+    assert (
+        _feature_drift_alert_signal(
+            parsed_suppressed_warn,
+            deployment_id=dep_str,
+            model_version=ver_str,
+            dataset_version="0.0.1",
+            now_ts=1_700_000_025.0,
+        )
+        == 0.0
+    )
+
+    # 3. Custom configured psi_high_threshold=0.20 triggers alert when PSI=0.22 and share=0.2 (<0.4).
+    metrics.configure(
+        min_samples=30,
+        window_seconds=90.0,
+        interval_seconds=5.0,
+        psi_warning_threshold=0.10,
+        psi_high_threshold=0.20,
+    )
+    metrics.record_success(
+        ready,
+        succeeded_at=1_700_000_030.0,
+        duration_seconds=0.01,
+        feature_metrics=(
+            FeatureDriftMetric(dep_id, ver_id, "0.0.1", "requested_amount", 0.22, 0.20, 0.03),
+            FeatureDriftMetric(dep_id, ver_id, "0.0.1", "employees", 0.01, 0.02, 0.99),
+            FeatureDriftMetric(dep_id, ver_id, "0.0.1", "annual_revenue", 0.01, 0.02, 0.99),
+            FeatureDriftMetric(dep_id, ver_id, "0.0.1", "revenue_per_employee", 0.01, 0.02, 0.99),
+            FeatureDriftMetric(dep_id, ver_id, "0.0.1", "requested_to_revenue", 0.01, 0.02, 0.99),
+        ),
+        drifted_feature_shares=(DriftedFeatureShareMetric(dep_id, ver_id, "0.0.1", 0.2),),
+    )
+    parsed_custom = _parse_metrics(metrics.render_latest().decode())
+    assert (
+        _feature_drift_alert_signal(
+            parsed_custom,
+            deployment_id=dep_str,
+            model_version=ver_str,
+            dataset_version="0.0.1",
+            now_ts=1_700_000_035.0,
+        )
+        == 1.0
+    )

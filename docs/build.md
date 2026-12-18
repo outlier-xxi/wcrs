@@ -61,8 +61,9 @@ Use a new migration to update databases that already applied the initial seeds.
 ### Verification and migrations
 
 Run the PostgreSQL tests only against a fresh, seeded test stack. Set
-`POSTGRES_PASSWORD`, `MIGRATOR_PASSWORD` and `APP_PASSWORD` in the environment or
-`.env`. When Compose uses a custom `DB_PORT`, use the same value for the tests.
+`POSTGRES_PASSWORD`, `MIGRATOR_PASSWORD`, `APP_PASSWORD`, and `MONITOR_PASSWORD`
+in the environment or `.env`. When Compose uses a custom `DB_PORT`, use the
+same value for the tests.
 The tests against the seeded database use the application role and roll back
 their writes. Migration tests create disposable databases with the `postgres`
 role, apply revisions as the migrator, and drop each database after the test.
@@ -93,6 +94,8 @@ dependencies on monitoring services.
 flowchart LR
     API["api (:8000)"] -->|"/metrics scrape"| VM["VictoriaMetrics (:8428)"]
     API -->|"async fluentd stdout"| FB["Fluent Bit (:24224)"]
+    MON["monitor (:8001)"] -->|"/metrics scrape"| VM
+    MON -->|"async fluentd stdout"| FB
     FB -->|"/insert/jsonline"| VL["VictoriaLogs (:9428)"]
     VM --> GF["Grafana (:3000)"]
     VL --> GF

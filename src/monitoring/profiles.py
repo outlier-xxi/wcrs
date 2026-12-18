@@ -1,11 +1,8 @@
 """Offline immutable reference profile builder, validator, and read-only cache."""
 
-import hashlib
 import json
 import math
-import re
 from dataclasses import dataclass
-from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -19,10 +16,15 @@ from src.monitoring.features import (
     FeatureObservation,
     extract_feature_values,
 )
+from src.monitoring.manifest import (
+    SHA256_RE,
+    canonical_sha256,
+    parse_dataset_decimal,
+    parse_dataset_employees,
+    read_validated_dataset_manifest,
+    validate_dataset_version,
+)
 from src.monitoring.stats import build_feature_histogram
-
-_DATASET_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 app = typer.Typer(
     add_completion=False,
@@ -86,10 +88,10 @@ class ReferenceProfile(BaseModel):
     @model_validator(mode="after")
     def _validate_profile(self) -> ReferenceProfile:
         """Validate version format, hex digests, feature completeness, and checksum."""
-        _validate_dataset_version(self.dataset_version)
-        if not _SHA256_RE.fullmatch(self.dataset_sha256):
+        validate_dataset_version(self.dataset_version, error_cls=ProfileError)
+        if not SHA256_RE.fullmatch(self.dataset_sha256):
             raise ValueError("dataset_sha256 must be a 64-character lowercase hex digest")
-        if not _SHA256_RE.fullmatch(self.profile_sha256):
+        if not SHA256_RE.fullmatch(self.profile_sha256):
             raise ValueError("profile_sha256 must be a 64-character lowercase hex digest")
         missing_features = [name for name in FEATURE_DEFINITIONS if name not in self.features]
         if missing_features:
@@ -104,7 +106,7 @@ class ReferenceProfile(BaseModel):
                     f"Feature {key!r} sorted_values length must match dataset_row_count"
                 )
         payload = self.model_dump(mode="json", exclude={"profile_sha256"})
-        expected_sha = _canonical_sha256(payload)
+        expected_sha = canonical_sha256(payload)
         if self.profile_sha256 != expected_sha:
             raise ValueError("Profile checksum mismatch")
         return self
@@ -118,60 +120,29 @@ class ValidatedProfile:
     sorted_arrays: dict[str, NDArray[np.float64]]
 
 
-def _validate_dataset_version(version: str) -> None:
-    """Ensure dataset version is a safe single path segment."""
-    if not _DATASET_VERSION_RE.fullmatch(version) or ".." in version:
-        raise ProfileError(f"Invalid dataset version: {version!r}")
-
-
-def _canonical_sha256(payload: dict[str, object]) -> str:
-    """Compute canonical SHA-256 over a JSON-serializable dict."""
-    encoded = json.dumps(
-        payload,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
-
-
 def _read_validated_dataset(
     dataset_dir: Path,
 ) -> tuple[str, int, str, list[FeatureObservation]]:
     """Read and checksum-verify a reference dataset directory."""
-    stats_path = dataset_dir / "stats.json"
-    jsonl_path = dataset_dir / "dataset.jsonl"
-    if not stats_path.is_file() or not jsonl_path.is_file():
-        raise ValueError(f"Dataset directory missing stats.json or dataset.jsonl: {dataset_dir}")
-
-    stats = json.loads(stats_path.read_text(encoding="utf-8"))
-    version = str(stats.get("version", ""))
-    _validate_dataset_version(version)
-    row_count = stats.get("row_count")
-    expected_sha = stats.get("sha256")
-    raw_bytes = jsonl_path.read_bytes()
-    lines = raw_bytes.splitlines()
-    if not isinstance(row_count, int) or row_count <= 0 or len(lines) != row_count:
-        raise ValueError("Invalid reference dataset row count")
-    actual_sha = hashlib.sha256(raw_bytes).hexdigest()
-    if actual_sha != expected_sha:
-        raise ValueError("Invalid reference dataset SHA-256")
-
+    manifest = read_validated_dataset_manifest(dataset_dir, error_cls=ProfileError)
     observations: list[FeatureObservation] = []
-    for line_num, line in enumerate(lines, start=1):
-        row = json.loads(line, parse_float=Decimal)
+    for line_num, row in enumerate(manifest.rows, start=1):
         for col in ("requested_amount", "employees", "annual_revenue"):
             if col not in row:
                 raise ValueError(f"Dataset row {line_num} missing required column {col!r}")
         observations.append(
             FeatureObservation(
-                requested_amount=row["requested_amount"],
-                employees=row["employees"],
-                annual_revenue=row["annual_revenue"],
+                requested_amount=parse_dataset_decimal(
+                    row["requested_amount"], field_name="requested_amount"
+                ),
+                employees=parse_dataset_employees(row["employees"]),
+                annual_revenue=parse_dataset_decimal(
+                    row["annual_revenue"], field_name="annual_revenue"
+                ),
             )
         )
 
-    return version, row_count, actual_sha, observations
+    return manifest.version, manifest.row_count, manifest.sha256, observations
 
 
 def build_profile(
@@ -210,7 +181,7 @@ def build_profile(
         "features": features_payload,
     }
     profile = ReferenceProfile.model_validate(
-        {**unsigned_payload, "profile_sha256": _canonical_sha256(unsigned_payload)}
+        {**unsigned_payload, "profile_sha256": canonical_sha256(unsigned_payload)}
     )
 
     target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -229,7 +200,7 @@ class ProfileStore:
 
     def get(self, dataset_version: str) -> ValidatedProfile:
         """Load, validate, and cache the profile matching dataset_version."""
-        _validate_dataset_version(dataset_version)
+        validate_dataset_version(dataset_version, error_cls=ProfileError)
         cached = self._cache.get(dataset_version)
         if cached is not None:
             return cached
@@ -297,7 +268,7 @@ def build(
             num_bins=num_bins,
             psi_epsilon=psi_epsilon,
         )
-    except (FileExistsError, ValueError, OSError) as exc:
+    except (FileExistsError, ValueError, TypeError, OSError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     typer.echo(f"Wrote immutable reference profile to {output_path}")

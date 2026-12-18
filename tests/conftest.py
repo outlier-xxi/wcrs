@@ -21,6 +21,7 @@ class PostgresTestSettings(Settings):
 
     postgres_password: SecretStr
     migrator_password: SecretStr
+    monitor_password: SecretStr | None = None
 
 
 async def run_database_ddl(url: sa.URL, ddl: sa.DDL) -> None:
@@ -150,9 +151,14 @@ def monitor_role_password(
 
     created_role = False
     if asyncio.run(role_exists()):
-        password = os.environ.get("MONITOR_PASSWORD")
-        if not password:
-            pytest.skip("wcrs_monitor already exists without MONITOR_PASSWORD in env")
+        configured_password = (
+            postgres_test_settings.monitor_password.get_secret_value()
+            if postgres_test_settings.monitor_password is not None
+            else ""
+        )
+        if not configured_password:
+            pytest.skip("wcrs_monitor already exists without MONITOR_PASSWORD in env or .env")
+        password = configured_password
     else:
         password = f"mon_{uuid4().hex}"
         asyncio.run(

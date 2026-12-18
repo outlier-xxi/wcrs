@@ -33,8 +33,6 @@ pytestmark = pytest.mark.skipif(
     reason="Requires PostgreSQL 18 for drift evaluation integration tests",
 )
 
-SEEDED_DATASET_DIR = Path("/home/rin/project/nc-wcrs/data/dataset/0.0.1")
-
 
 def _write_synthetic_dataset(
     root: Path,

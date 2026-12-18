@@ -1,9 +1,12 @@
 """Tests for service runtime and budget settings."""
 
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
 from src.common.settings import MonitorSettings, Settings
+from tests.conftest import PostgresTestSettings
 
 
 def test_settings_defaults_and_credential_redaction(
@@ -165,3 +168,27 @@ def test_monitor_settings_rejects_invalid_values(
     monkeypatch.setenv(env_var, value)
     with pytest.raises(ValidationError):
         MonitorSettings(_env_file=None)
+
+
+def test_postgres_test_settings_loads_monitor_password_from_env_or_dotenv(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Load optional monitor_password from .env or environment in PostgresTestSettings."""
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "POSTGRES_PASSWORD=pg-pw\nMIGRATOR_PASSWORD=mig-pw\nAPP_PASSWORD=app-pw\nMONITOR_PASSWORD=dotenv-mon-pw\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("MONITOR_PASSWORD", raising=False)
+    loaded = PostgresTestSettings(_env_file=env_file)
+    assert loaded.monitor_password is not None
+    assert loaded.monitor_password.get_secret_value() == "dotenv-mon-pw"
+
+    env_file_no_mon = tmp_path / ".env.nomon"
+    env_file_no_mon.write_text(
+        "POSTGRES_PASSWORD=pg-pw\nMIGRATOR_PASSWORD=mig-pw\nAPP_PASSWORD=app-pw\n",
+        encoding="utf-8",
+    )
+    loaded_none = PostgresTestSettings(_env_file=env_file_no_mon)
+    assert loaded_none.monitor_password is None

@@ -120,7 +120,7 @@ Grafana provisions sustained drift rules on startup from
 
 | Rule UID | Severity | Condition | `for` | `noDataState` |
 | --- | --- | --- | --- | --- |
-| `wcrs-drift-feature-sustained` | Warning | `wcrs_monitor_drifted_features_share >= 0.4` or `max(wcrs_monitor_feature_psi) >= 0.25` (per ready deployment) | `1m` | `OK` |
+| `wcrs-drift-feature-sustained` | Warning | `wcrs_monitor_drifted_features_share >= 0.4` or `max(wcrs_monitor_feature_psi) >= max(wcrs_monitor_psi_high_threshold)` (`0.25` default, `or` union per ready deployment) | `1m` | `OK` |
 | `wcrs-drift-prediction-sustained` | Warning | `abs(wcrs_monitor_prediction_high_risk_share_change_pp) >= 10` (with `wcrs_monitor_prediction_baseline_available == 1`) | `1m` | `OK` |
 
 - **Ready, successful, fresh window gating**: every drift query multiplies by

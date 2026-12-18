@@ -372,6 +372,91 @@ async def test_run_traffic_stops_early_and_counts_errors_safely(
         assert sensitive not in captured.out
 
 
+@pytest.mark.anyio
+async def test_run_traffic_transient_5xx_retry_counts_only_final_outcome(
+    tmp_path: Path,
+) -> None:
+    """Count 1 success / 0 errors when a transient 5xx retry succeeds, and 1 error when retry fails."""
+    dataset_path = _write_jsonl(tmp_path / "dataset.jsonl", SAMPLE_ROWS[:1])
+    company_uuid = str(uuid7())
+
+    async def _run_with_responses(
+        responses: list[httpx.Response | Exception],
+    ) -> TrafficRunResult:
+        seen_keys: list[str] = []
+        resp_iter = iter(responses)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/api/v1/business/companies/lookup":
+                return httpx.Response(200, json={"company_id": company_uuid})
+            if request.url.path == "/api/v1/business/scoring-submissions":
+                seen_keys.append(request.headers["Idempotency-Key"])
+                item = next(resp_iter)
+                if isinstance(item, Exception):
+                    raise item
+                return item
+            raise AssertionError(f"Unexpected path: {request.url.path}")
+
+        cfg = TrafficConfig(
+            base_url="http://testserver",
+            dataset_path=dataset_path,
+            phase="baseline",
+            rate=10.0,
+            duration=0.1,
+            seed=42,
+            retry_rate=0.0,
+        )
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            base_url=cfg.base_url,
+        ) as client:
+            result = await run_traffic(cfg, client=client, monotonic_clock=lambda: 0.0)
+        assert len(seen_keys) == 2
+        assert seen_keys[0] == seen_keys[1]
+        return result
+
+    ok_payload = {
+        "submission_id": str(uuid7()),
+        "result_id": str(uuid7()),
+        "external_application_id": "SIM-1",
+        "source_system": "legacy_crm",
+        "risk_label": "low_risk",
+        "risk_score": None,
+        "model_version": "01a28607-4fe5-7155-bc94-3bc911114feb",
+        "scored_at": "2026-01-01T00:00:00Z",
+    }
+
+    # 1. Transient 503 followed by 201 -> 1 success, 0 replays, 0 errors.
+    res_503_then_201 = await _run_with_responses(
+        [
+            httpx.Response(503, json={"error_code": "SERVICE_UNAVAILABLE"}),
+            httpx.Response(201, json=ok_payload),
+        ]
+    )
+    s1 = res_503_then_201.phases[0]
+    assert (s1.attempted, s1.successes, s1.replays, s1.errors) == (1, 1, 0, 0)
+
+    # 2. Transient network error followed by 201 -> 1 success, 0 replays, 0 errors.
+    res_err_then_201 = await _run_with_responses(
+        [
+            httpx.ConnectError("transient network drop"),
+            httpx.Response(201, json=ok_payload),
+        ]
+    )
+    s2 = res_err_then_201.phases[0]
+    assert (s2.attempted, s2.successes, s2.replays, s2.errors) == (1, 1, 0, 0)
+
+    # 3. Transient 503 followed by 503 -> 0 successes, 0 replays, 1 error.
+    res_503_then_503 = await _run_with_responses(
+        [
+            httpx.Response(503, json={"error_code": "SERVICE_UNAVAILABLE"}),
+            httpx.Response(503, json={"error_code": "SERVICE_UNAVAILABLE"}),
+        ]
+    )
+    s3 = res_503_then_503.phases[0]
+    assert (s3.attempted, s3.successes, s3.replays, s3.errors) == (1, 0, 0, 1)
+
+
 def test_cli_parses_options_and_validates_bounds(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -1,11 +1,8 @@
 """Offline model prediction baseline builder, validator, and read-only cache."""
 
-import hashlib
 import json
 import math
-import re
 from collections.abc import Mapping
-from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -13,6 +10,14 @@ from uuid import UUID
 import typer
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from src.monitoring.manifest import (
+    SHA256_RE,
+    canonical_sha256,
+    parse_dataset_decimal,
+    parse_dataset_employees,
+    read_validated_dataset_manifest,
+    validate_dataset_version,
+)
 from src.scoring.contracts import ModelInput
 from src.scoring.registry import (
     IMPLEMENTATIONS_BY_KEY,
@@ -24,9 +29,6 @@ from src.scoring.registry import (
     verify_and_load_model_version,
 )
 
-_DATASET_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-
 app = typer.Typer(
     add_completion=False,
     help="Build immutable offline high-risk prediction baselines per model and dataset.",
@@ -37,12 +39,6 @@ class BaselineError(ValueError):
     """Raised when an on-disk model baseline file is corrupted or invalid."""
 
 
-def _validate_dataset_version(version: str) -> None:
-    """Ensure dataset version is a safe single path segment."""
-    if not _DATASET_VERSION_RE.fullmatch(version) or ".." in version:
-        raise BaselineError(f"Invalid dataset version: {version!r}")
-
-
 def _validate_model_version(version: UUID | str) -> str:
     """Normalize and validate model version as a canonical lowercase UUID string."""
     try:
@@ -50,17 +46,6 @@ def _validate_model_version(version: UUID | str) -> str:
     except (ValueError, TypeError) as exc:
         raise BaselineError(f"Invalid model version UUID: {version!r}") from exc
     return str(parsed)
-
-
-def _canonical_sha256(payload: dict[str, object]) -> str:
-    """Compute canonical SHA-256 over a JSON-serializable dict."""
-    encoded = json.dumps(
-        payload,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
 
 
 class ModelBaseline(BaseModel):
@@ -86,13 +71,13 @@ class ModelBaseline(BaseModel):
         normalized_uuid = _validate_model_version(self.model_version)
         if self.model_version != normalized_uuid:
             raise ValueError("model_version must be a canonical lowercase UUID string")
-        _validate_dataset_version(self.dataset_version)
+        validate_dataset_version(self.dataset_version, error_cls=BaselineError)
         for digest_name, digest_val in (
             ("dataset_sha256", self.dataset_sha256),
             ("params_sha256", self.params_sha256),
             ("baseline_sha256", self.baseline_sha256),
         ):
-            if not _SHA256_RE.fullmatch(digest_val):
+            if not SHA256_RE.fullmatch(digest_val):
                 raise ValueError(f"{digest_name} must be a 64-character lowercase hex digest")
         if self.high_risk_count > self.dataset_row_count:
             raise ValueError("high_risk_count cannot exceed dataset_row_count")
@@ -100,7 +85,7 @@ class ModelBaseline(BaseModel):
         if not math.isclose(self.high_risk_share, expected_share, rel_tol=1e-9, abs_tol=1e-12):
             raise ValueError("high_risk_share does not match high_risk_count / dataset_row_count")
         payload = self.model_dump(mode="json", exclude={"baseline_sha256"})
-        if self.baseline_sha256 != _canonical_sha256(payload):
+        if self.baseline_sha256 != canonical_sha256(payload):
             raise ValueError("Baseline checksum mismatch")
         return self
 
@@ -115,49 +100,25 @@ def _resolve_implementation_spec(implementation: str) -> ModelImplementationSpec
     return spec
 
 
-def _parse_decimal(value: object, *, field_name: str) -> Decimal:
-    """Parse a JSON numeric/string field into Decimal without bool coercion."""
-    if isinstance(value, bool) or not isinstance(value, (int, Decimal, str)):
-        raise TypeError(f"Invalid {field_name} value in dataset row")
-    return Decimal(str(value))
-
-
 def _read_validated_dataset_inputs(
     dataset_dir: Path,
 ) -> tuple[str, int, str, list[ModelInput]]:
     """Read and checksum-verify a reference dataset into ModelInput rows."""
-    stats_path = dataset_dir / "stats.json"
-    jsonl_path = dataset_dir / "dataset.jsonl"
-    if not stats_path.is_file() or not jsonl_path.is_file():
-        raise ValueError(f"Dataset directory missing stats.json or dataset.jsonl: {dataset_dir}")
-
-    stats = json.loads(stats_path.read_text(encoding="utf-8"))
-    version = str(stats.get("version", ""))
-    _validate_dataset_version(version)
-    row_count = stats.get("row_count")
-    expected_sha = stats.get("sha256")
-    raw_bytes = jsonl_path.read_bytes()
-    lines = raw_bytes.splitlines()
-    if isinstance(row_count, bool) or not isinstance(row_count, int) or row_count <= 0 or len(lines) != row_count:
-        raise ValueError("Invalid reference dataset row count")
-    actual_sha = hashlib.sha256(raw_bytes).hexdigest()
-    if actual_sha != expected_sha:
-        raise ValueError("Invalid reference dataset SHA-256")
-
+    manifest = read_validated_dataset_manifest(dataset_dir, error_cls=BaselineError)
     inputs: list[ModelInput] = []
-    for line in lines:
-        row = json.loads(line, parse_float=Decimal)
-        employees = row.get("employees")
-        if isinstance(employees, bool) or not isinstance(employees, int):
-            raise TypeError("Invalid employees value in dataset row")
+    for row in manifest.rows:
         inputs.append(
             ModelInput(
-                annual_revenue=_parse_decimal(row.get("annual_revenue"), field_name="annual_revenue"),
-                employees=employees,
-                requested_amount=_parse_decimal(row.get("requested_amount"), field_name="requested_amount"),
+                annual_revenue=parse_dataset_decimal(
+                    row.get("annual_revenue"), field_name="annual_revenue"
+                ),
+                employees=parse_dataset_employees(row.get("employees")),
+                requested_amount=parse_dataset_decimal(
+                    row.get("requested_amount"), field_name="requested_amount"
+                ),
             )
         )
-    return version, row_count, actual_sha, inputs
+    return manifest.version, manifest.row_count, manifest.sha256, inputs
 
 
 def build_baseline(
@@ -215,7 +176,7 @@ def build_baseline(
         "high_risk_share": high_risk_count / row_count,
     }
     baseline = ModelBaseline.model_validate(
-        {**unsigned_payload, "baseline_sha256": _canonical_sha256(unsigned_payload)}
+        {**unsigned_payload, "baseline_sha256": canonical_sha256(unsigned_payload)}
     )
 
     target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -241,7 +202,7 @@ class BaselineStore:
         canonical_model_version = _validate_model_version(model_version)
         if not dataset_version:
             return None
-        _validate_dataset_version(dataset_version)
+        validate_dataset_version(dataset_version, error_cls=BaselineError)
 
         cache_key = (dataset_version, canonical_model_version)
         cached = self._cache.get(cache_key)

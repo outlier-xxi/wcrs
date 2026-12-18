@@ -211,6 +211,8 @@ def test_monitor_service_wired_with_readonly_role_and_independent_of_api() -> No
     assert str(env["MONITOR_INTERVAL_SECONDS"]) == "900"
     assert str(env["MONITOR_WINDOW_HOURS"]) == "24"
     assert str(env["MONITOR_MIN_SAMPLES"]) == "200"
+    assert str(env["MONITOR_PSI_WARNING_THRESHOLD"]) == "0.10"
+    assert str(env["MONITOR_PSI_HIGH_THRESHOLD"]) == "0.25"
     assert env["MONITOR_PROFILES_DIR"] == "/profiles"
     assert any(
         vol.get("source") == str(REPO_ROOT / "profiles")
@@ -231,12 +233,16 @@ def test_monitor_service_wired_with_readonly_role_and_independent_of_api() -> No
         MONITOR_INTERVAL_SECONDS="60",
         MONITOR_WINDOW_HOURS="12",
         MONITOR_MIN_SAMPLES="50",
+        MONITOR_PSI_WARNING_THRESHOLD="0.15",
+        MONITOR_PSI_HIGH_THRESHOLD="0.30",
         MONITOR_PORT="18001",
     )
     ov_env = overridden["services"]["monitor"]["environment"]
     assert str(ov_env["MONITOR_INTERVAL_SECONDS"]) == "60"
     assert str(ov_env["MONITOR_WINDOW_HOURS"]) == "12"
     assert str(ov_env["MONITOR_MIN_SAMPLES"]) == "50"
+    assert str(ov_env["MONITOR_PSI_WARNING_THRESHOLD"]) == "0.15"
+    assert str(ov_env["MONITOR_PSI_HIGH_THRESHOLD"]) == "0.30"
     assert any(
         str(p["published"]) == "18001"
         for p in overridden["services"]["monitor"]["ports"]

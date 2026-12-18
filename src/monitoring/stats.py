@@ -3,6 +3,7 @@
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 
 import numpy as np
 from numpy.typing import NDArray
@@ -10,6 +11,14 @@ from scipy.stats import ks_2samp
 
 DEFAULT_PSI_WARNING_THRESHOLD = 0.10
 DEFAULT_PSI_HIGH_THRESHOLD = 0.25
+
+
+class PsiDriftSeverity(StrEnum):
+    """Categorical PSI drift severity levels."""
+
+    NONE = "none"
+    WARNING = "warning"
+    HIGH = "high"
 
 
 @dataclass(frozen=True)
@@ -119,7 +128,7 @@ def classify_psi_drift(
     *,
     warning_threshold: float = DEFAULT_PSI_WARNING_THRESHOLD,
     high_threshold: float = DEFAULT_PSI_HIGH_THRESHOLD,
-) -> str:
+) -> PsiDriftSeverity:
     """Classify a finite PSI value into 'none', 'warning', or 'high'."""
     if not math.isfinite(psi) or psi < 0.0:
         raise ValueError("psi must be finite and non-negative")
@@ -128,10 +137,10 @@ def classify_psi_drift(
     if not math.isfinite(high_threshold) or high_threshold <= warning_threshold:
         raise ValueError("high_threshold must be greater than warning_threshold")
     if psi >= high_threshold:
-        return "high"
+        return PsiDriftSeverity.HIGH
     if psi >= warning_threshold:
-        return "warning"
-    return "none"
+        return PsiDriftSeverity.WARNING
+    return PsiDriftSeverity.NONE
 
 
 def compute_drifted_feature_share(
