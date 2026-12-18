@@ -1,11 +1,9 @@
 """Operational API router for health probes."""
 
-import asyncio
-
-import sqlalchemy as sa
 from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import SQLAlchemyError
+
+from src.api.deployments import check_active_model_ready
 
 
 def create_operational_router() -> APIRouter:
@@ -19,16 +17,8 @@ def create_operational_router() -> APIRouter:
 
     @router.get("/health/ready")
     async def health_ready(request: Request) -> JSONResponse:
-        """Confirm PostgreSQL connectivity using the application role."""
-        engine = request.app.state.db_engine
-        settings = request.app.state.settings
-        try:
-            async with (
-                asyncio.timeout(settings.http_timeout),
-                engine.connect() as conn,
-            ):
-                await conn.scalar(sa.select(1))
-        except SQLAlchemyError, OSError, TimeoutError:
+        """Confirm PostgreSQL connectivity and a usable verified active model."""
+        if not await check_active_model_ready(request.app, log_failure=False):
             return JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 content={"status": "not_ready"},

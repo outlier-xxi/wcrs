@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     db_statement_timeout: float = Field(default=2.0, gt=0, allow_inf_nan=False)
     model_timeout: float = Field(default=2.0, gt=0, allow_inf_nan=False)
     http_timeout: float = Field(default=5.0, gt=0, allow_inf_nan=False)
+    model_recovery_interval: float = Field(default=5.0, gt=0, allow_inf_nan=False)
 
     @property
     def database_url(self) -> URL:

@@ -1,7 +1,8 @@
 """FastAPI application factory, lifespan management, and OpenAPI surfaces."""
 
+import asyncio
 from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 
 from fastapi import FastAPI
@@ -10,6 +11,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.routing import BaseRoute
 
+from src.api.deployments import check_active_model_ready, run_model_recovery_loop
 from src.api.errors import install_error_handlers
 from src.api.routers.business import create_business_router
 from src.api.routers.operational import create_operational_router
@@ -17,6 +19,7 @@ from src.api.routers.scoring import create_scoring_router
 from src.common.log import logger
 from src.common.settings import Settings
 from src.db.engine import create_db_engine
+from src.scoring.cache import ModelVersionCache
 
 
 def _register_openapi_surface(
@@ -61,6 +64,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engine = create_db_engine(resolved_settings)
         app.state.settings = resolved_settings
         app.state.db_engine = engine
+        app.state.model_cache = ModelVersionCache(maxsize=5)
+        app.state.model_ready = False
+        await check_active_model_ready(app, log_failure=True)
+        recovery_task = asyncio.create_task(run_model_recovery_loop(app))
+        app.state.recovery_task = recovery_task
         logger.info(
             "service_started",
             service=resolved_settings.service_name,
@@ -70,6 +78,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
+            recovery_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await recovery_task
             await engine.dispose()
             logger.info(
                 "service_stopped",

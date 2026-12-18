@@ -18,6 +18,7 @@ def test_settings_defaults_and_credential_redaction(
     assert settings.db_statement_timeout == 2.0
     assert settings.model_timeout == 2.0
     assert settings.http_timeout == 5.0
+    assert settings.model_recovery_interval == 5.0
     assert settings.db_pool_size == 5
     assert settings.db_max_overflow == 10
     assert settings.api_host == "127.0.0.1"
@@ -38,6 +39,7 @@ def test_settings_accepts_budget_overrides(
     monkeypatch.setenv("DB_STATEMENT_TIMEOUT", "1.5")
     monkeypatch.setenv("MODEL_TIMEOUT", "0.75")
     monkeypatch.setenv("HTTP_TIMEOUT", "3.0")
+    monkeypatch.setenv("MODEL_RECOVERY_INTERVAL", "1.25")
     monkeypatch.setenv("DB_POOL_SIZE", "2")
     monkeypatch.setenv("DB_MAX_OVERFLOW", "0")
     monkeypatch.setenv("API_HOST", "0.0.0.0")
@@ -52,6 +54,7 @@ def test_settings_accepts_budget_overrides(
     assert settings.db_statement_timeout == 1.5
     assert settings.model_timeout == 0.75
     assert settings.http_timeout == 3.0
+    assert settings.model_recovery_interval == 1.25
     assert settings.db_pool_size == 2
     assert settings.db_max_overflow == 0
     assert settings.api_host == "0.0.0.0"
@@ -68,6 +71,7 @@ def test_settings_accepts_budget_overrides(
         ("DB_STATEMENT_TIMEOUT", "-1"),
         ("MODEL_TIMEOUT", "0"),
         ("HTTP_TIMEOUT", "-0.5"),
+        ("MODEL_RECOVERY_INTERVAL", "0"),
         ("DB_POOL_SIZE", "0"),
         ("DB_MAX_OVERFLOW", "-1"),
         ("API_PORT", "0"),
