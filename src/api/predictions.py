@@ -1,6 +1,7 @@
 """Scoring API raw predictions and shared synchronous model execution."""
 
 import time
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
@@ -13,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from src.api.companies import db_connection
 from src.api.deployments import resolve_active_deployment
 from src.api.errors import ApiError, ErrorCode
+from src.api.metrics import get_app_metrics
 from src.api.money import (
     CurrencyCode,
     EurAmount,
@@ -50,10 +52,25 @@ class RawPredictionResponse(BaseModel):
 class ScoringExecutionError(Exception):
     """Model input, execution, timeout, or output failure with measured latency."""
 
-    def __init__(self, error_code: ErrorCode, latency_ms: int) -> None:
+    def __init__(
+        self,
+        error_code: ErrorCode,
+        latency_ms: int,
+        duration_seconds: float = 0.0,
+    ) -> None:
         self.error_code = error_code
         self.latency_ms = latency_ms
+        self.duration_seconds = duration_seconds
         super().__init__(error_code.value)
+
+
+@dataclass(frozen=True)
+class ModelExecutionResult:
+    """Validated model output together with sub-millisecond and ms elapsed timings."""
+
+    output: ModelOutput
+    latency_ms: int
+    duration_seconds: float
 
 
 def _validate_model_output(raw_output: object) -> ModelOutput:
@@ -73,13 +90,14 @@ def execute_risk_model(
     requested_amount: Decimal,
     model_timeout: float,
     http_deadline: float,
-) -> tuple[ModelOutput, int]:
+) -> ModelExecutionResult:
     """Validate ModelInput, run synchronous prediction under deadline, and validate output."""
     scoring_started = time.monotonic()
     model_deadline = min(scoring_started + model_timeout, http_deadline)
 
-    def _elapsed_ms() -> int:
-        return max(0, round((time.monotonic() - scoring_started) * 1000))
+    def _elapsed() -> tuple[int, float]:
+        duration_seconds = max(0.0, time.monotonic() - scoring_started)
+        return max(0, round(duration_seconds * 1000)), duration_seconds
 
     try:
         model_input = ModelInput(
@@ -88,10 +106,16 @@ def execute_risk_model(
             requested_amount=requested_amount,
         )
     except ValidationError as exc:
-        raise ScoringExecutionError(ErrorCode.MODEL_INPUT_INVALID, _elapsed_ms()) from exc
+        latency_ms, duration_seconds = _elapsed()
+        raise ScoringExecutionError(
+            ErrorCode.MODEL_INPUT_INVALID, latency_ms, duration_seconds
+        ) from exc
 
     if time.monotonic() > model_deadline:
-        raise ScoringExecutionError(ErrorCode.MODEL_TIMEOUT, _elapsed_ms())
+        latency_ms, duration_seconds = _elapsed()
+        raise ScoringExecutionError(
+            ErrorCode.MODEL_TIMEOUT, latency_ms, duration_seconds
+        )
 
     try:
         raw_output = model.predict(model_input)
@@ -101,19 +125,29 @@ def execute_risk_model(
             if time.monotonic() > model_deadline
             else ErrorCode.MODEL_EXECUTION_FAILED
         )
-        raise ScoringExecutionError(code, _elapsed_ms()) from exc
+        latency_ms, duration_seconds = _elapsed()
+        raise ScoringExecutionError(code, latency_ms, duration_seconds) from exc
 
     if time.monotonic() > model_deadline:
-        raise ScoringExecutionError(ErrorCode.MODEL_TIMEOUT, _elapsed_ms())
+        latency_ms, duration_seconds = _elapsed()
+        raise ScoringExecutionError(
+            ErrorCode.MODEL_TIMEOUT, latency_ms, duration_seconds
+        )
 
     try:
         validated_output = _validate_model_output(raw_output)
     except ValidationError as exc:
+        latency_ms, duration_seconds = _elapsed()
         raise ScoringExecutionError(
-            ErrorCode.MODEL_OUTPUT_INVALID, _elapsed_ms()
+            ErrorCode.MODEL_OUTPUT_INVALID, latency_ms, duration_seconds
         ) from exc
 
-    return validated_output, _elapsed_ms()
+    latency_ms, duration_seconds = _elapsed()
+    return ModelExecutionResult(
+        output=validated_output,
+        latency_ms=latency_ms,
+        duration_seconds=duration_seconds,
+    )
 
 
 async def predict_raw(
@@ -122,48 +156,57 @@ async def predict_raw(
 ) -> RawPredictionResponse:
     """Evaluate a raw prediction using an explicit or active model version without persistence."""
     request_started = time.monotonic()
-    require_eur(payload.currency)
-
-    engine: AsyncEngine = request.app.state.db_engine
-    settings: Settings = request.app.state.settings
-    cache: ModelVersionCache = request.app.state.model_cache
-    http_deadline = request_started + settings.http_timeout
-
-    versions = ModelVersion.__table__
-    async with db_connection(engine, settings) as conn:
-        if payload.model_version is None:
-            pinned = await resolve_active_deployment(conn, cache)
-            version_uuid = pinned.version_uuid
-            model = pinned.model
-        else:
-            row = (
-                await conn.execute(
-                    sa.select(versions).where(
-                        versions.c.version == payload.model_version
-                    )
-                )
-            ).mappings().one_or_none()
-            if row is None:
-                raise ApiError(ErrorCode.MODEL_VERSION_NOT_FOUND)
-            version_record = ModelVersion(**dict(row))
-            version_uuid = version_record.version
-            model = cache.get_or_load(
-                version_uuid,
-                lambda: load_model_version(version_record),
-            )
-
+    metrics = get_app_metrics(request.app)
     try:
-        prediction, _ = execute_risk_model(
-            model,
-            annual_revenue=payload.annual_revenue,
-            employees=payload.employees,
-            requested_amount=payload.requested_amount,
-            model_timeout=settings.model_timeout,
-            http_deadline=http_deadline,
-        )
-    except ScoringExecutionError as exc:
-        raise ApiError(exc.error_code) from None
+        require_eur(payload.currency)
 
+        engine: AsyncEngine = request.app.state.db_engine
+        settings: Settings = request.app.state.settings
+        cache: ModelVersionCache = request.app.state.model_cache
+        http_deadline = request_started + settings.http_timeout
+
+        versions = ModelVersion.__table__
+        async with db_connection(engine, settings) as conn:
+            if payload.model_version is None:
+                pinned = await resolve_active_deployment(conn, cache)
+                version_uuid = pinned.version_uuid
+                model = pinned.model
+            else:
+                row = (
+                    await conn.execute(
+                        sa.select(versions).where(
+                            versions.c.version == payload.model_version
+                        )
+                    )
+                ).mappings().one_or_none()
+                if row is None:
+                    raise ApiError(ErrorCode.MODEL_VERSION_NOT_FOUND)
+                version_record = ModelVersion(**dict(row))
+                version_uuid = version_record.version
+                model = cache.get_or_load(
+                    version_uuid,
+                    lambda: load_model_version(version_record),
+                )
+
+        try:
+            execution = execute_risk_model(
+                model,
+                annual_revenue=payload.annual_revenue,
+                employees=payload.employees,
+                requested_amount=payload.requested_amount,
+                model_timeout=settings.model_timeout,
+                http_deadline=http_deadline,
+            )
+            prediction = execution.output
+        except ScoringExecutionError as exc:
+            raise ApiError(exc.error_code) from None
+    except ApiError:
+        if metrics is not None:
+            metrics.record_raw_prediction(status="error")
+        raise
+
+    if metrics is not None:
+        metrics.record_raw_prediction(status="success")
     return RawPredictionResponse(
         risk_label=prediction.risk_label,
         risk_score=prediction.risk_score,

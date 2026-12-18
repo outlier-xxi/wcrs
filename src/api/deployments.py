@@ -16,6 +16,7 @@ from sqlalchemy.exc import TimeoutError as SATimeoutError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from src.api.errors import ApiError, ErrorCode
+from src.api.metrics import get_app_metrics
 from src.api.pagination import (
     Page,
     PaginationParams,
@@ -250,6 +251,12 @@ async def deploy_model_version(
     if isinstance(cache, ModelVersionCache):
         cache.put(candidate_version.version, loaded_model)
     request.app.state.model_ready = True
+    metrics = get_app_metrics(request.app)
+    if metrics is not None:
+        metrics.set_active_model(
+            model_version=str(candidate_version.version),
+            deployment_id=str(inserted["uuid"]),
+        )
 
     logger.info(
         "model_deployed",
@@ -273,16 +280,21 @@ async def check_active_model_ready(
     engine: AsyncEngine = app.state.db_engine
     settings: Settings = app.state.settings
     cache: ModelVersionCache = app.state.model_cache
+    metrics = get_app_metrics(app)
     try:
         async with _db_connection(engine, settings) as conn:
-            await resolve_active_deployment(conn, cache, run_smoke_test=True)
+            pinned = await resolve_active_deployment(conn, cache, run_smoke_test=True)
     except ApiError as exc:
         app.state.model_ready = False
+        if metrics is not None:
+            metrics.clear_active_model()
         if log_failure:
             logger.error("model_loading_failed", error_code=str(exc.code))
         return False
     except (SQLAlchemyError, OSError, TimeoutError):
         app.state.model_ready = False
+        if metrics is not None:
+            metrics.clear_active_model()
         if log_failure:
             logger.error(
                 "model_loading_failed",
@@ -290,6 +302,11 @@ async def check_active_model_ready(
             )
         return False
     app.state.model_ready = True
+    if metrics is not None:
+        metrics.set_active_model(
+            model_version=str(pinned.version_uuid),
+            deployment_id=str(pinned.deployment_uuid),
+        )
     return True
 
 

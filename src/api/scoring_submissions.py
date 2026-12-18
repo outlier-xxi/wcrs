@@ -28,6 +28,7 @@ from src.api.companies import UtcDatetime, db_connection, ensure_utc
 from src.api.company_details import UtcAwareDatetime, resolve_company_details
 from src.api.deployments import PinnedDeployment, resolve_active_deployment
 from src.api.errors import ERROR_CATALOGUE, ApiError, ErrorCode
+from src.api.metrics import get_app_metrics
 from src.api.money import (
     CurrencyCode,
     EurOutputAmount,
@@ -43,7 +44,11 @@ from src.api.pagination import (
     encode_keyset_cursor,
     validate_date_range,
 )
-from src.api.predictions import ScoringExecutionError, execute_risk_model
+from src.api.predictions import (
+    ModelExecutionResult,
+    ScoringExecutionError,
+    execute_risk_model,
+)
 from src.api.schemas import StrictRequestModel
 from src.common.log import logger
 from src.common.settings import Settings
@@ -432,7 +437,7 @@ def _execute_pinned_model(
     *,
     model_timeout: float,
     http_deadline: float,
-) -> tuple[ModelOutput, int]:
+) -> ModelExecutionResult:
     """Run model execution for a pinned deployment and snapshot."""
     return execute_risk_model(
         pinned.model,
@@ -698,6 +703,7 @@ def create_scoring_submissions_router() -> APIRouter:
         engine: AsyncEngine = request.app.state.db_engine
         settings: Settings = request.app.state.settings
         cache: ModelVersionCache = request.app.state.model_cache
+        metrics = get_app_metrics(request.app)
         http_deadline = request_started + settings.http_timeout
 
         submission = await _ensure_submission_committed(
@@ -714,6 +720,10 @@ def create_scoring_submissions_router() -> APIRouter:
                     submission_id=str(submission.uuid),
                     result_id=str(existing.result_id),
                 )
+                if metrics is not None:
+                    metrics.record_idempotency_replay(
+                        source_system=submission.source_system
+                    )
                 response.status_code = status.HTTP_200_OK
                 return existing
 
@@ -731,7 +741,7 @@ def create_scoring_submissions_router() -> APIRouter:
             pinned = await resolve_active_deployment(conn, cache)
 
         try:
-            prediction, latency_ms = _execute_pinned_model(
+            execution = _execute_pinned_model(
                 pinned,
                 snapshot,
                 submission,
@@ -742,14 +752,27 @@ def create_scoring_submissions_router() -> APIRouter:
             winner = await _persist_live_failure_and_check_winner(
                 engine, settings, submission, pinned, exc.error_code, exc.latency_ms
             )
+            if metrics is not None:
+                metrics.record_scoring_error(
+                    source_system=submission.source_system,
+                    error_code=exc.error_code.value,
+                    duration_seconds=exc.duration_seconds,
+                )
             if winner is not None:
                 response.status_code = status.HTTP_200_OK
                 return winner
             raise ApiError(exc.error_code) from None
 
         result_response, committed_here = await _persist_live_success(
-            engine, settings, submission, pinned, prediction, latency_ms
+            engine, settings, submission, pinned, execution.output, execution.latency_ms
         )
+        if metrics is not None:
+            metrics.record_scoring_success(
+                source_system=submission.source_system,
+                risk_label=result_response.risk_label,
+                duration_seconds=execution.duration_seconds,
+                committed_here=committed_here,
+            )
         if not (submission.created_here and committed_here):
             response.status_code = status.HTTP_200_OK
         return result_response
