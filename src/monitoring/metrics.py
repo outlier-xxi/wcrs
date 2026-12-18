@@ -8,6 +8,7 @@ from prometheus_client import (
     generate_latest,
 )
 
+from src.monitoring.drift import FeatureDriftMetric
 from src.monitoring.readiness import ReadinessSnapshot, ReadinessState
 
 _ALL_STATES: tuple[ReadinessState, ...] = (
@@ -82,6 +83,24 @@ class MonitorMetrics:
             "Configured monitor evaluation interval in seconds.",
             registry=self.registry,
         )
+        self.feature_psi = Gauge(
+            "wcrs_monitor_feature_psi",
+            "Population Stability Index (PSI) for ready deployment windows.",
+            ("deployment_id", "model_version", "dataset_version", "feature"),
+            registry=self.registry,
+        )
+        self.feature_ks_statistic = Gauge(
+            "wcrs_monitor_feature_ks_statistic",
+            "Two-sample Kolmogorov-Smirnov statistic for ready deployment windows.",
+            ("deployment_id", "model_version", "dataset_version", "feature"),
+            registry=self.registry,
+        )
+        self.feature_ks_pvalue = Gauge(
+            "wcrs_monitor_feature_ks_pvalue",
+            "Two-sample Kolmogorov-Smirnov p-value for ready deployment windows.",
+            ("deployment_id", "model_version", "dataset_version", "feature"),
+            registry=self.registry,
+        )
 
         self.evaluation_status.set(0.0)
         self.last_success_timestamp_seconds.set(0.0)
@@ -104,12 +123,16 @@ class MonitorMetrics:
         *,
         succeeded_at: float,
         duration_seconds: float,
+        feature_metrics: tuple[FeatureDriftMetric, ...] = (),
     ) -> None:
-        """Replace cached deployment readiness gauges and mark evaluation healthy."""
+        """Replace cached deployment readiness and drift gauges and mark evaluation healthy."""
         self.window_observations.clear()
         self.window_ready.clear()
         self.window_state.clear()
         self.deployment_active.clear()
+        self.feature_psi.clear()
+        self.feature_ks_statistic.clear()
+        self.feature_ks_pvalue.clear()
 
         for item in snapshot.deployments:
             labels = {
@@ -123,6 +146,17 @@ class MonitorMetrics:
                 self.window_state.labels(**labels, state=candidate_state.value).set(
                     1.0 if item.state == candidate_state else 0.0
                 )
+
+        for metric in feature_metrics:
+            drift_labels = {
+                "deployment_id": str(metric.deployment_id),
+                "model_version": str(metric.model_version),
+                "dataset_version": metric.dataset_version,
+                "feature": metric.feature,
+            }
+            self.feature_psi.labels(**drift_labels).set(metric.psi)
+            self.feature_ks_statistic.labels(**drift_labels).set(metric.ks_statistic)
+            self.feature_ks_pvalue.labels(**drift_labels).set(metric.ks_pvalue)
 
         self.evaluation_status.set(1.0)
         self.last_success_timestamp_seconds.set(succeeded_at)

@@ -1,5 +1,7 @@
 """Database configuration for local runs and containers."""
 
+from pathlib import Path
+
 from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
@@ -70,3 +72,4 @@ class MonitorSettings(DatabaseSettings):
     monitor_interval_seconds: float = Field(default=900.0, gt=0, allow_inf_nan=False)
     monitor_window_hours: float = Field(default=24.0, gt=0, allow_inf_nan=False)
     monitor_min_samples: int = Field(default=200, ge=1)
+    monitor_profiles_dir: Path = Field(default=Path("profiles"))
