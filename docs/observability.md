@@ -1,6 +1,6 @@
 # Observability and Alerts
 
-Grafana provisions two read-only dashboards on startup via
+Grafana provisions read-only dashboards on startup via
 [dashboards.yaml](../docker/grafana/provisioning/dashboards/dashboards.yaml)
 against the `victoriametrics` and `victorialogs` datasources configured in
 [datasources.yaml](../docker/grafana/provisioning/datasources/datasources.yaml).
@@ -9,10 +9,14 @@ against the `victoriametrics` and `victorialogs` datasources configured in
 flowchart LR
     API["Service API (src/api/metrics.py, src/common/log.py)"] -->|"/metrics scrape"| VM["VictoriaMetrics"]
     API -->|"fluentd JSON stdout"| FB["Fluent Bit"] --> VL["VictoriaLogs"]
+    MON["Drift Monitor (src/monitoring/metrics.py)"] -->|"/metrics scrape"| VM
+    MON -->|"fluentd JSON stdout"| FB
     VM --> SO["Service Overview"]
     VL --> SO
     VM --> SC["Scoring Overview"]
     VL --> SC
+    VM --> DR["Drift Overview"]
+    VL --> DR
 ```
 
 ## Dashboards
@@ -29,7 +33,14 @@ flowchart LR
   from VictoriaLogs `scoring_submission_created` events, error codes, and
   idempotency replays. Raw predictions (`wcrs_raw_predictions_total`) and
   replays (`wcrs_idempotency_replays_total`) are excluded from live prediction
-  totals. Drift panels are omitted and deferred to the drift monitoring spec.
+  totals. Drift panels live in a separate dashboard.
+- **Drift overview** ([drift-overview.json](../docker/grafana/dashboards/drift-overview.json)):
+  monitor evaluation status (`wcrs_monitor_evaluation_status`), last successful
+  evaluation age (`wcrs_monitor_last_success_timestamp_seconds`), configured
+  sample minimum (`wcrs_monitor_min_samples`), active deployment indicator
+  (`wcrs_monitor_deployment_active`), per-deployment observation counts
+  (`wcrs_monitor_window_observations`), readiness (`wcrs_monitor_window_ready`),
+  and window state (`empty`, `collecting`, `ready` via `wcrs_monitor_window_state`).
 
 ## Initial alert conditions
 

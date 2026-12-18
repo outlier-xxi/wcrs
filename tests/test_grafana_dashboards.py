@@ -20,6 +20,7 @@ def _render_compose_config(**env_overrides: str) -> dict[str, object]:
         "POSTGRES_PASSWORD": "test-postgres-password",
         "MIGRATOR_PASSWORD": "test-migrator-password",
         "APP_PASSWORD": "test-app-password",
+        "MONITOR_PASSWORD": "test-monitor-password",
         **env_overrides,
     }
     result = subprocess.run(
@@ -43,6 +44,7 @@ def test_compose_mounts_dashboards_and_parameterizes_all_host_ports() -> None:
     config = _render_compose_config(
         DB_PORT="55443",
         API_PORT="18013",
+        MONITOR_PORT="18014",
         VM_PORT="18433",
         VL_PORT="19433",
         FLUENTBIT_PORT="24233",
@@ -60,6 +62,7 @@ def test_compose_mounts_dashboards_and_parameterizes_all_host_ports() -> None:
     expected_ports = {
         "db": "55443",
         "api": "18013",
+        "monitor": "18014",
         "victoriametrics": "18433",
         "victorialogs": "19433",
         "fluent-bit": "24233",
@@ -196,6 +199,45 @@ def test_scoring_overview_dashboard_covers_required_panels_and_exclusions() -> N
     assert "drift" not in lowered_dashboard
 
 
+def test_drift_overview_dashboard_covers_readiness_states_and_monitor_health() -> None:
+    """Validate Drift Overview JSON structure, datasources, readiness states, and monitor health."""
+    path = DASHBOARD_DIR / "drift-overview.json"
+    assert path.is_file()
+    dashboard = json.loads(path.read_text())
+
+    assert dashboard["uid"] == "wcrs-drift-overview"
+    assert dashboard["title"]
+    assert isinstance(dashboard["schemaVersion"], int)
+
+    pairs = _iter_panel_targets(dashboard)
+    assert pairs, "Dashboard must define panels with targets"
+
+    allowed_uids = {"victoriametrics", "victorialogs"}
+    for panel, target in pairs:
+        ds = target.get("datasource") or panel.get("datasource")
+        assert isinstance(ds, dict)
+        assert ds.get("uid") in allowed_uids
+
+    exprs = _all_exprs(dashboard)
+    joined = "\n".join(exprs)
+    assert "wcrs_monitor_evaluation_status" in joined
+    assert "wcrs_monitor_last_success_timestamp_seconds" in joined
+    assert "wcrs_monitor_min_samples" in joined
+    assert "wcrs_monitor_deployment_active" in joined
+    assert "wcrs_monitor_window_observations" in joined
+    assert "wcrs_monitor_window_ready" in joined
+    assert "wcrs_monitor_window_state" in joined
+
+    vl_targets = [
+        (panel, target)
+        for panel, target in pairs
+        if (target.get("datasource") or panel.get("datasource", {})).get("uid")
+        == "victorialogs"
+    ]
+    assert vl_targets
+    assert any("service:wcrs-monitor" in str(t.get("expr", "")) for _, t in vl_targets)
+
+
 def test_observability_docs_cover_dashboards_and_initial_alert_conditions() -> None:
     """Verify alert conditions, rush-review VictoriaLogs filter, and relative links in docs."""
     doc_path = REPO_ROOT / "docs/observability.md"
@@ -205,6 +247,7 @@ def test_observability_docs_cover_dashboards_and_initial_alert_conditions() -> N
     assert "```mermaid" in content
     assert "../docker/grafana/dashboards/service-overview.json" in content
     assert "../docker/grafana/dashboards/scoring-overview.json" in content
+    assert "../docker/grafana/dashboards/drift-overview.json" in content
     assert "_msg:scoring_failed" in content
     assert "fast_review_required:true" in content
     assert "wcrs_scoring_attempts_total" in content

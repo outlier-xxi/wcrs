@@ -1,1 +1,1 @@
-"""Drift monitoring and local traffic generation tools."""
+"""Drift monitoring service, readiness evaluation, and local traffic generation tools."""

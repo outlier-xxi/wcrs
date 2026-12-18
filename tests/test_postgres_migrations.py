@@ -665,3 +665,85 @@ def test_0006_downgrade_to_0005_restores_schema_and_privileges(
     # Re-upgrading back to head succeeds and matches Base.metadata.
     run_postgres_migration("upgrade", "head")
     run_alembic_check(url, postgres_test_settings)
+
+
+def test_0007_grants_monitor_select_and_denies_writes(
+    monitor_role_password: str,
+    postgres_database_url: sa.URL,
+    postgres_test_settings: Any,
+    run_postgres_migration: Callable[[str, str], None],
+) -> None:
+    """Grant wcrs_monitor SELECT only on monitoring tables and deny all writes."""
+    url = postgres_database_url
+    run_postgres_migration("upgrade", "head")
+    run_alembic_check(url, postgres_test_settings)
+
+    monitor_url = url.set(username="wcrs_monitor", password=monitor_role_password)
+    allowed_select_tables = {
+        "models",
+        "model_versions",
+        "model_deployments",
+        "company_details",
+        "scoring_submissions",
+        "scoring_results",
+    }
+
+    async def verify_monitor_privileges() -> None:
+        async with transaction(monitor_url) as db:
+            for table in Base.metadata.tables.values():
+                for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"):
+                    expected = privilege == "SELECT" and table.name in allowed_select_tables
+                    assert (
+                        await db.scalar(
+                            sa.select(sa.func.has_table_privilege(table.name, privilege))
+                        )
+                        is expected
+                    ), f"Unexpected {privilege} privilege on {table.name}"
+
+            # Confirm SELECT works on granted tables and fails on excluded tables.
+            for table_name in allowed_select_tables:
+                table = Base.metadata.tables[table_name]
+                await db.scalar(sa.select(sa.func.count()).select_from(table))
+
+            for denied_table_name in ("companies", "regions", "sectors"):
+                denied_table = Base.metadata.tables[denied_table_name]
+                with pytest.raises(sa.exc.DBAPIError, match="permission denied"):
+                    async with db.begin_nested():
+                        await db.scalar(
+                            sa.select(sa.func.count()).select_from(denied_table)
+                        )
+
+            # Confirm writes fail across all monitoring tables.
+            reflected = await reflect_metadata(db)
+            for operation in (
+                sa.insert(reflected.tables["models"]).values(
+                    name="Unauthorized monitor model", family="heuristic"
+                ),
+                sa.update(reflected.tables["models"]).values(name="Mutated"),
+                sa.delete(reflected.tables["scoring_results"]),
+                sa.DDL("TRUNCATE %(table)s").against(reflected.tables["scoring_results"]),
+            ):
+                with pytest.raises(sa.exc.DBAPIError, match="permission denied"):
+                    async with db.begin_nested():
+                        await db.execute(operation)
+
+    asyncio.run(verify_monitor_privileges())
+
+    # Downgrade to 0006 revokes monitor SELECT grants cleanly.
+    run_postgres_migration("downgrade", "0006")
+
+    async def verify_revoked_on_downgrade() -> None:
+        async with transaction(monitor_url) as db:
+            for table_name in allowed_select_tables:
+                assert (
+                    await db.scalar(
+                        sa.select(sa.func.has_table_privilege(table_name, "SELECT"))
+                    )
+                    is False
+                )
+
+    asyncio.run(verify_revoked_on_downgrade())
+
+    # Re-upgrade back to head restores grants and passes alembic check.
+    run_postgres_migration("upgrade", "head")
+    run_alembic_check(url, postgres_test_settings)
