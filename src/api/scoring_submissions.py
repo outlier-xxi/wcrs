@@ -12,6 +12,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
+import structlog
 from fastapi import APIRouter, Header, Query, Request, Response, status
 from pydantic import (
     UUID7,
@@ -210,6 +211,7 @@ async def _fetch_submission_by_key(
     ).mappings().one_or_none()
     if row is None:
         return None
+    structlog.contextvars.bind_contextvars(submission_id=str(row["uuid"]))
     if not hmac.compare_digest(bytes(row["request_hash"]), request_hash):
         logger.warning(
             "idempotency_conflict",
@@ -336,6 +338,7 @@ async def _ensure_submission_committed(
         assert committed is not None
         return committed
 
+    structlog.contextvars.bind_contextvars(submission_id=str(inserted["uuid"]))
     logger.info(
         "scoring_submission_created",
         source_system=inserted["source_system"],
@@ -405,11 +408,18 @@ async def _check_prior_live_outcome(
     """Return committed live success, raise non-retryable error, or return None to score."""
     existing_success = await _fetch_live_success(conn, submission)
     if existing_success is not None:
+        structlog.contextvars.bind_contextvars(
+            result_id=str(existing_success.result_id)
+        )
         return existing_success
 
     latest_attempt = (
         await conn.execute(
-            sa.select(ScoringResult.status, ScoringResult.error_code)
+            sa.select(
+                ScoringResult.uuid,
+                ScoringResult.status,
+                ScoringResult.error_code,
+            )
             .where(
                 ScoringResult.scoring_submission_id == submission.id,
                 ScoringResult.execution_mode == "live",
@@ -421,6 +431,9 @@ async def _check_prior_live_outcome(
     if latest_attempt is not None and latest_attempt["status"] == "error":
         error_code = ErrorCode(latest_attempt["error_code"])
         if not ERROR_CATALOGUE[error_code].retryable:
+            structlog.contextvars.bind_contextvars(
+                result_id=str(latest_attempt["uuid"])
+            )
             raise ApiError(error_code)
     return None
 
@@ -478,8 +491,16 @@ async def _persist_live_success(
         async with db_connection(engine, settings) as conn:
             winner = await _fetch_live_success(conn, submission)
         assert winner is not None
+        structlog.contextvars.bind_contextvars(result_id=str(winner.result_id))
+        logger.info(
+            "idempotency_replayed",
+            source_system=submission.source_system,
+            submission_id=str(submission.uuid),
+            result_id=str(winner.result_id),
+        )
         return winner, False
 
+    structlog.contextvars.bind_contextvars(result_id=str(inserted["uuid"]))
     logger.info(
         "scoring_succeeded",
         source_system=submission.source_system,
@@ -534,6 +555,7 @@ async def _persist_live_failure_and_check_winner(
             )
         ).mappings().one()
 
+    structlog.contextvars.bind_contextvars(result_id=str(inserted["uuid"]))
     logger.error(
         "scoring_failed",
         source_system=submission.source_system,
@@ -547,7 +569,16 @@ async def _persist_live_failure_and_check_winner(
     )
 
     async with db_connection(engine, settings) as conn:
-        return await _fetch_live_success(conn, submission)
+        winner = await _fetch_live_success(conn, submission)
+    if winner is not None:
+        structlog.contextvars.bind_contextvars(result_id=str(winner.result_id))
+        logger.info(
+            "idempotency_replayed",
+            source_system=submission.source_system,
+            submission_id=str(submission.uuid),
+            result_id=str(winner.result_id),
+        )
+    return winner
 
 
 def _submission_detail_select() -> sa.Select[Any]:
@@ -676,6 +707,7 @@ def create_scoring_submissions_router() -> APIRouter:
             row = (await conn.execute(stmt)).mappings().one_or_none()
         if row is None:
             raise ApiError(ErrorCode.SUBMISSION_NOT_FOUND)
+        structlog.contextvars.bind_contextvars(submission_id=str(row["submission_id"]))
         return _row_to_submission_detail(row)
 
     @router.post(

@@ -1,12 +1,15 @@
 """Central error catalogue and HTTP error definitions for the Service API."""
 
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from http import HTTPStatus
 from types import MappingProxyType
+from typing import Any
 from uuid import UUID, uuid7
 
+import structlog
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -17,6 +20,7 @@ from starlette.routing import Mount
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.api.schemas import ErrorDetail, ErrorResponse
+from src.common.log import logger
 
 
 class ErrorCode(StrEnum):
@@ -283,6 +287,32 @@ class ApiError(Exception):
 
 
 REQUEST_ID_HEADER = "X-Request-ID"
+_QUIET_OPERATIONAL_ROUTES = frozenset({"/health/live", "/health/ready", "/metrics"})
+
+
+def _resolve_route_template(scope: Scope) -> str:
+    """Return the matched Starlette/FastAPI route template or 'unmatched'."""
+    fastapi_scope = scope.get("fastapi")
+    if isinstance(fastapi_scope, Mapping):
+        effective_ctx = fastapi_scope.get("effective_route_context")
+        path_format = getattr(effective_ctx, "path_format", None)
+        if isinstance(path_format, str) and path_format:
+            root_path = scope.get("root_path", "")
+            if (
+                isinstance(root_path, str)
+                and root_path
+                and not path_format.startswith(root_path)
+            ):
+                return f"{root_path.rstrip('/')}{path_format}"
+            return path_format
+    route = scope.get("route")
+    path = getattr(route, "path", None)
+    if not isinstance(path, str) or not path:
+        return "unmatched"
+    root_path = scope.get("root_path", "")
+    if isinstance(root_path, str) and root_path and not path.startswith(root_path):
+        return f"{root_path.rstrip('/')}{path}"
+    return path
 
 
 def get_request_id(request: Request) -> UUID:
@@ -296,7 +326,7 @@ def get_request_id(request: Request) -> UUID:
 
 
 class RequestIDMiddleware:
-    """Assign a fresh UUIDv7 per HTTP request and echo it in X-Request-ID."""
+    """Bind request_id, echo X-Request-ID, and emit one http_request_completed log."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -312,15 +342,48 @@ class RequestIDMiddleware:
             request_id = uuid7()
             state["request_id"] = request_id
 
+        owns_request = not state.get("_wcrs_request_active", False)
+        if not owns_request:
+            await self.app(scope, receive, send)
+            return
+
+        state["_wcrs_request_active"] = True
         request_id_str = str(request_id)
+        started = time.monotonic()
+        status_code = 500
+
+        structlog.contextvars.clear_contextvars()
+        structlog.contextvars.bind_contextvars(request_id=request_id_str)
 
         async def send_with_request_id(message: Message) -> None:
+            nonlocal status_code
             if message["type"] == "http.response.start":
+                status_code = int(message["status"])
                 headers = MutableHeaders(scope=message)
                 headers[REQUEST_ID_HEADER] = request_id_str
             await send(message)
 
-        await self.app(scope, receive, send_with_request_id)
+        try:
+            await self.app(scope, receive, send_with_request_id)
+        finally:
+            try:
+                route_path = _resolve_route_template(scope)
+                if not (
+                    route_path in _QUIET_OPERATIONAL_ROUTES and status_code < 400
+                ):
+                    duration_ms = round((time.monotonic() - started) * 1000, 3)
+                    log_fields: dict[str, Any] = {
+                        "route": route_path,
+                        "method": scope.get("method", "UNKNOWN"),
+                        "status_code": status_code,
+                        "duration_ms": duration_ms,
+                    }
+                    error_code = state.get("error_code")
+                    if error_code is not None:
+                        log_fields["error_code"] = str(error_code)
+                    logger.info("http_request_completed", **log_fields)
+            finally:
+                structlog.contextvars.clear_contextvars()
 
 
 def _build_error_response(
@@ -335,6 +398,7 @@ def _build_error_response(
 ) -> JSONResponse:
     """Build a standardized JSON error response with X-Request-ID."""
     request_id = get_request_id(request)
+    request.state.error_code = str(error_code)
     payload = ErrorResponse(
         error_code=error_code,
         error_message=error_message,
@@ -540,8 +604,12 @@ async def _handle_unexpected_error(
     request: Request,
     exc: Exception,
 ) -> JSONResponse:
-    del exc  # Never expose raw exception messages or stack traces to callers.
     definition = ERROR_CATALOGUE[ErrorCode.INTERNAL_ERROR]
+    logger.error(
+        "unexpected_error",
+        error_code=definition.code,
+        exc_info=exc,
+    )
     return _build_error_response(
         request=request,
         status_code=definition.http_status,
