@@ -1,0 +1,119 @@
+"""FastAPI application factory, lifespan management, and OpenAPI surfaces."""
+
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import FastAPI
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.openapi.utils import get_openapi
+from fastapi.responses import HTMLResponse, JSONResponse
+from starlette.routing import BaseRoute
+
+from src.api.routers.business import create_business_router
+from src.api.routers.operational import create_operational_router
+from src.api.routers.scoring import create_scoring_router
+from src.common.log import logger
+from src.common.settings import Settings
+from src.db.engine import create_db_engine
+
+
+def _register_openapi_surface(
+    app: FastAPI,
+    *,
+    title: str,
+    version: str,
+    base_path: str,
+    routes: Sequence[BaseRoute],
+) -> None:
+    """Register isolated OpenAPI JSON and Swagger UI routes for one API group."""
+    prefix = base_path.rstrip("/")
+    openapi_path = f"{prefix}/openapi.json"
+    docs_path = f"{prefix}/docs"
+    cached_schema: dict[str, Any] | None = None
+
+    @app.get(openapi_path, include_in_schema=False)
+    async def openapi_schema() -> JSONResponse:
+        nonlocal cached_schema
+        if cached_schema is None:
+            cached_schema = get_openapi(
+                title=title,
+                version=version,
+                routes=routes,
+            )
+        return JSONResponse(cached_schema)
+
+    @app.get(docs_path, include_in_schema=False)
+    async def swagger_ui() -> HTMLResponse:
+        return get_swagger_ui_html(
+            openapi_url=openapi_path,
+            title=f"{title} - Swagger UI",
+        )
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Build the FastAPI service with lifespan-managed PostgreSQL pool."""
+    resolved_settings = settings or Settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        engine = create_db_engine(resolved_settings)
+        app.state.settings = resolved_settings
+        app.state.db_engine = engine
+        logger.info(
+            "service_started",
+            service=resolved_settings.service_name,
+            environment=resolved_settings.environment,
+            build_version=resolved_settings.build_version,
+        )
+        try:
+            yield
+        finally:
+            await engine.dispose()
+            logger.info(
+                "service_stopped",
+                service=resolved_settings.service_name,
+                environment=resolved_settings.environment,
+                build_version=resolved_settings.build_version,
+            )
+
+    app = FastAPI(
+        title=resolved_settings.service_name,
+        version=resolved_settings.build_version,
+        lifespan=lifespan,
+        openapi_url=None,
+        docs_url=None,
+        redoc_url=None,
+    )
+
+    business_router = create_business_router()
+    scoring_router = create_scoring_router()
+    operational_router = create_operational_router()
+
+    app.include_router(business_router)
+    app.include_router(scoring_router)
+    app.include_router(operational_router)
+
+    _register_openapi_surface(
+        app,
+        title="Working Capital Risk Scoring - Business API",
+        version=resolved_settings.build_version,
+        base_path="/api/v1/business",
+        routes=business_router.routes,
+    )
+    _register_openapi_surface(
+        app,
+        title="Working Capital Risk Scoring - Scoring API",
+        version=resolved_settings.build_version,
+        base_path="/api/v1/scoring",
+        routes=scoring_router.routes,
+    )
+    _register_openapi_surface(
+        app,
+        title="Working Capital Risk Scoring - Operational API",
+        version=resolved_settings.build_version,
+        base_path="",
+        routes=operational_router.routes,
+    )
+
+    return app
