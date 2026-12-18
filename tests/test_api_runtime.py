@@ -92,7 +92,7 @@ async def test_three_separate_openapi_surfaces(
 
         business_docs = await client.get("/api/v1/business/docs")
         scoring_docs = await client.get("/api/v1/scoring/docs")
-        operational_docs = await client.get("/docs")
+        operational_docs = await client.get("/operational/docs")
 
         assert business_docs.status_code == 200
         assert "/api/v1/business/openapi.json" in business_docs.text
@@ -100,6 +100,48 @@ async def test_three_separate_openapi_surfaces(
         assert "/api/v1/scoring/openapi.json" in scoring_docs.text
         assert operational_docs.status_code == 200
         assert "/openapi.json" in operational_docs.text
+
+
+@pytest.mark.anyio
+async def test_combined_openapi_surface_groups_all_apis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Serve a combined OpenAPI schema and Swagger UI at /all with all three sections."""
+    app = create_app(_test_settings(monkeypatch, db_port=1))
+
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client,
+    ):
+        combined_schema = await client.get("/all/openapi.json")
+        root_docs = await client.get("/docs")
+        combined_docs = await client.get("/all/docs")
+
+        assert combined_schema.status_code == 200
+        assert root_docs.status_code == 200
+        assert "/all/openapi.json" in root_docs.text
+        assert combined_docs.status_code == 200
+        assert "/all/openapi.json" in combined_docs.text
+
+        combined_json = combined_schema.json()
+        assert "All APIs" in combined_json["info"]["title"]
+
+        paths = combined_json["paths"]
+        assert "/health/live" in paths
+        assert any(p.startswith("/api/v1/business") for p in paths)
+        assert any(p.startswith("/api/v1/scoring") for p in paths)
+
+        tags = {
+            tag
+            for path_item in paths.values()
+            for op in path_item.values()
+            if isinstance(op, dict)
+            for tag in op.get("tags", [])
+        }
+        assert {"business", "scoring", "operational"}.issubset(tags)
 
 
 @pytest.mark.anyio

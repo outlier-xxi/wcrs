@@ -64,6 +64,12 @@ def test_compose_monitoring_services_and_retention_defaults() -> None:
     vl = services["victorialogs"]
     assert "-retentionPeriod=14d" in vl["command"]
     assert "-storageDataPath=/victoria-logs-data" in vl["command"]
+    assert vl["healthcheck"]["test"] == [
+        "CMD",
+        "/victoria-logs-prod",
+        "-healthcheck",
+        "-httpListenAddr=:9428",
+    ]
     assert any(
         port["host_ip"] == "127.0.0.1"
         and str(port["published"]) == "9428"
