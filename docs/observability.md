@@ -46,7 +46,13 @@ flowchart LR
   (`wcrs_monitor_drifted_features_share`), and ready-window feature drift
   (`wcrs_monitor_feature_psi`, `wcrs_monitor_feature_ks_statistic`,
   `wcrs_monitor_feature_ks_pvalue`) across `requested_amount`, `employees`,
-  `annual_revenue`, `revenue_per_employee`, and `requested_to_revenue`.
+  `annual_revenue`, `revenue_per_employee`, and `requested_to_revenue`, plus
+  model prediction high-risk share (`wcrs_monitor_prediction_high_risk_live_share`),
+  offline model baseline (`wcrs_monitor_prediction_high_risk_baseline_share`),
+  signed percentage-point change (`wcrs_monitor_prediction_high_risk_share_change_pp`),
+  and baseline availability (`wcrs_monitor_prediction_baseline_available`,
+  distinguishing unavailable baselines from a measured zero). Prediction metrics
+  reflect model predictions only, independent of repayment outcomes.
 
 ## Initial alert conditions
 

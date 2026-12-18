@@ -23,6 +23,7 @@ from src.monitoring.drift import (
     FeatureDriftMetric,
 )
 from src.monitoring.features import FEATURE_DEFINITIONS
+from src.monitoring.predictions import PredictionDriftMetric
 from src.monitoring.profiles import ProfileError
 from src.monitoring.readiness import (
     DeploymentReadiness,
@@ -253,9 +254,30 @@ async def test_monitor_scrapes_never_query_db_and_track_state_transitions(
             drifted_feature_shares=(),
         )
 
+    async def fake_prediction_drift(
+        conn: object, *, snapshot: ReadinessSnapshot, baseline_store: object
+    ) -> tuple[PredictionDriftMetric, ...]:
+        del conn, baseline_store
+        ready = [d for d in snapshot.deployments if d.is_ready]
+        return tuple(
+            PredictionDriftMetric(
+                deployment_id=d.deployment_id,
+                model_version=d.model_version,
+                dataset_version="0.0.1",
+                observation_count=d.observation_count,
+                high_risk_count=1,
+                live_high_risk_share=0.20,
+                baseline_available=True,
+                baseline_high_risk_share=0.0,
+                high_risk_share_change_pp=20.0,
+            )
+            for d in ready
+        )
+
     monkeypatch.setattr("src.monitoring.app.create_db_engine", lambda _s: DummyEngine())
     monkeypatch.setattr("src.monitoring.app.evaluate_window_readiness", fake_eval)
     monkeypatch.setattr("src.monitoring.app.evaluate_window_drift", fake_drift)
+    monkeypatch.setattr("src.monitoring.app.evaluate_prediction_drift", fake_prediction_drift)
 
     app = create_monitor_app(
         _monitor_settings(
@@ -340,6 +362,23 @@ async def test_monitor_scrapes_never_query_db_and_track_state_transitions(
         assert _sample_value(
             m3, "wcrs_monitor_feature_ks_pvalue", **drift_labels
         ) == pytest.approx(0.04)
+        pred_labels = {**labels, "dataset_version": "0.0.1"}
+        assert _sample_value(m2, "wcrs_monitor_prediction_high_risk_live_share", **pred_labels) is None
+        assert _sample_value(m2, "wcrs_monitor_prediction_baseline_available", **pred_labels) is None
+        assert _sample_value(
+            m3, "wcrs_monitor_prediction_high_risk_live_share", **pred_labels
+        ) == pytest.approx(0.20)
+        assert (
+            _sample_value(m3, "wcrs_monitor_prediction_baseline_available", **pred_labels)
+            == 1.0
+        )
+        assert (
+            _sample_value(m3, "wcrs_monitor_prediction_high_risk_baseline_share", **pred_labels)
+            == 0.0
+        )
+        assert _sample_value(
+            m3, "wcrs_monitor_prediction_high_risk_share_change_pp", **pred_labels
+        ) == pytest.approx(20.0)
         ready_ts = _sample_value(m3, "wcrs_monitor_last_success_timestamp_seconds")
         assert ready_ts is not None and ready_ts >= first_ts
 
@@ -516,6 +555,24 @@ async def test_monitor_service_postgres_end_to_end_and_api_independence(
                 assert psi_val is not None and psi_val >= 0.0
                 assert ks_stat is not None and 0.0 <= ks_stat <= 1.0
                 assert ks_pval is not None and 0.0 <= ks_pval <= 1.0
+            pred_labels = {**labels, "dataset_version": "0.0.1"}
+            assert _sample_value(
+                m_ready, "wcrs_monitor_prediction_baseline_available", **pred_labels
+            ) == 1.0
+            assert (
+                _sample_value(
+                    m_ready, "wcrs_monitor_prediction_high_risk_baseline_share", **pred_labels
+                )
+                == 0.0
+            )
+            live_share = _sample_value(
+                m_ready, "wcrs_monitor_prediction_high_risk_live_share", **pred_labels
+            )
+            change_pp = _sample_value(
+                m_ready, "wcrs_monitor_prediction_high_risk_share_change_pp", **pred_labels
+            )
+            assert live_share is not None and 0.0 <= live_share <= 1.0
+            assert change_pp == pytest.approx(live_share * 100.0)
 
         # Monitor is now stopped -> live scoring API continues serving without error.
         assert (await api_client.get("/health/ready")).status_code == 200
@@ -631,3 +688,159 @@ async def test_monitor_service_reports_missing_profile_as_evaluation_failure(
         assert _sample_value(metrics, "wcrs_monitor_evaluation_status") == 0.0
         assert _sample_value(metrics, "wcrs_monitor_evaluations_total", status="error") == 1.0
         assert ProfileError.__name__ == "ProfileError"
+
+
+@pytest.mark.anyio
+async def test_monitor_service_distinguishes_unavailable_baseline_from_measured_zero_and_fails_on_tampered(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: os.PathLike[str],
+) -> None:
+    """Emit baseline_available=0 without baseline/change series when absent; fail on tampered file."""
+    from pathlib import Path
+
+    from src.monitoring.app import evaluate_once
+    from src.monitoring.baselines import BaselineError
+
+    dep_zero = uuid7()
+    ver_zero = uuid7()
+    dep_missing = uuid7()
+    ver_missing = uuid7()
+    now = datetime.now(UTC)
+
+    class DummyConn:
+        async def __aenter__(self) -> Self:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+    class DummyEngine:
+        def connect(self) -> DummyConn:
+            return DummyConn()
+
+        async def dispose(self) -> None:
+            return None
+
+    async def fake_readiness(
+        conn: object, *, window: timedelta, min_samples: int, evaluated_at: object = None
+    ) -> ReadinessSnapshot:
+        del conn, window, min_samples, evaluated_at
+        return ReadinessSnapshot(
+            evaluated_at=now,
+            window_start=now - timedelta(hours=24),
+            min_samples=5,
+            deployments=(
+                DeploymentReadiness(
+                    deployment_id=dep_zero,
+                    model_version=ver_zero,
+                    observation_count=5,
+                    min_samples=5,
+                    state=ReadinessState.READY,
+                    is_ready=True,
+                    is_active=False,
+                    training_dataset_version="0.0.1",
+                ),
+                DeploymentReadiness(
+                    deployment_id=dep_missing,
+                    model_version=ver_missing,
+                    observation_count=5,
+                    min_samples=5,
+                    state=ReadinessState.READY,
+                    is_ready=True,
+                    is_active=True,
+                    training_dataset_version="0.0.1",
+                ),
+            ),
+        )
+
+    async def fake_drift(
+        conn: object,
+        *,
+        snapshot: ReadinessSnapshot,
+        profile_store: object,
+        psi_warning_threshold: float = 0.10,
+    ) -> DriftSnapshot:
+        del conn, profile_store, psi_warning_threshold
+        return DriftSnapshot(readiness=snapshot, feature_metrics=(), drifted_feature_shares=())
+
+    raise_tampered = False
+
+    async def fake_pred(
+        conn: object, *, snapshot: ReadinessSnapshot, baseline_store: object
+    ) -> tuple[PredictionDriftMetric, ...]:
+        del conn, snapshot, baseline_store
+        if raise_tampered:
+            raise BaselineError("Tampered baseline checksum mismatch")
+        return (
+            PredictionDriftMetric(
+                deployment_id=dep_zero,
+                model_version=ver_zero,
+                dataset_version="0.0.1",
+                observation_count=5,
+                high_risk_count=1,
+                live_high_risk_share=0.20,
+                baseline_available=True,
+                baseline_high_risk_share=0.0,
+                high_risk_share_change_pp=20.0,
+            ),
+            PredictionDriftMetric(
+                deployment_id=dep_missing,
+                model_version=ver_missing,
+                dataset_version="0.0.1",
+                observation_count=5,
+                high_risk_count=1,
+                live_high_risk_share=0.20,
+                baseline_available=False,
+            ),
+        )
+
+    monkeypatch.setattr("src.monitoring.app.create_db_engine", lambda _s: DummyEngine())
+    monkeypatch.setattr("src.monitoring.app.evaluate_window_readiness", fake_readiness)
+    monkeypatch.setattr("src.monitoring.app.evaluate_window_drift", fake_drift)
+    monkeypatch.setattr("src.monitoring.app.evaluate_prediction_drift", fake_pred)
+
+    app = create_monitor_app(
+        _monitor_settings(
+            monkeypatch,
+            monitor_interval_seconds=60.0,
+            monitor_profiles_dir=Path(tmp_path),
+        )
+    )
+
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client,
+    ):
+        m = _parse_metrics((await client.get("/metrics")).text)
+        zero_labels = {
+            "deployment_id": str(dep_zero),
+            "model_version": str(ver_zero),
+            "dataset_version": "0.0.1",
+        }
+        missing_labels = {
+            "deployment_id": str(dep_missing),
+            "model_version": str(ver_missing),
+            "dataset_version": "0.0.1",
+        }
+
+        # Measured zero baseline emits available=1, baseline=0.0, change=+20.0.
+        assert _sample_value(m, "wcrs_monitor_prediction_baseline_available", **zero_labels) == 1.0
+        assert _sample_value(m, "wcrs_monitor_prediction_high_risk_live_share", **zero_labels) == pytest.approx(0.20)
+        assert _sample_value(m, "wcrs_monitor_prediction_high_risk_baseline_share", **zero_labels) == 0.0
+        assert _sample_value(m, "wcrs_monitor_prediction_high_risk_share_change_pp", **zero_labels) == pytest.approx(20.0)
+
+        # Unavailable baseline emits available=0 and live_share, omitting baseline and change series.
+        assert _sample_value(m, "wcrs_monitor_prediction_baseline_available", **missing_labels) == 0.0
+        assert _sample_value(m, "wcrs_monitor_prediction_high_risk_live_share", **missing_labels) == pytest.approx(0.20)
+        assert _sample_value(m, "wcrs_monitor_prediction_high_risk_baseline_share", **missing_labels) is None
+        assert _sample_value(m, "wcrs_monitor_prediction_high_risk_share_change_pp", **missing_labels) is None
+
+        # Tampered baseline raises BaselineError -> evaluation fails -> /health/ready 503.
+        raise_tampered = True
+        assert await evaluate_once(app) is False
+        assert (await client.get("/health/ready")).status_code == 503
+        m_err = _parse_metrics((await client.get("/metrics")).text)
+        assert _sample_value(m_err, "wcrs_monitor_evaluation_status") == 0.0
+        assert _sample_value(m_err, "wcrs_monitor_evaluations_total", status="error") == 1.0

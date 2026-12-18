@@ -26,7 +26,10 @@ Configure the process via environment variables or an ignored `.env` file
   default), `MONITOR_MIN_SAMPLES` (`200` observations default), and
   `MONITOR_PROFILES_DIR` (`./profiles` mounted read-only as `/profiles` in
   Compose). Build new immutable dataset profiles offline with
-  `uv run python -m src.monitoring.profiles --dataset-dir <dir> --output-dir profiles`.
+  `uv run python -m src.monitoring.profiles --dataset-dir <dir> --output-dir profiles`,
+  and build immutable per-`(model_version, dataset_version)` prediction
+  baselines under `profiles/baselines/` with
+  `uv run python -m src.monitoring.baselines --dataset-dir <dir> --output-dir profiles --model-version-file <file>`.
 
 ## Validation rules
 

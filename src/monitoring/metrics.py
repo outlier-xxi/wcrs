@@ -9,6 +9,7 @@ from prometheus_client import (
 )
 
 from src.monitoring.drift import DriftedFeatureShareMetric, FeatureDriftMetric
+from src.monitoring.predictions import PredictionDriftMetric
 from src.monitoring.readiness import ReadinessSnapshot, ReadinessState
 from src.monitoring.stats import (
     DEFAULT_PSI_HIGH_THRESHOLD,
@@ -121,6 +122,30 @@ class MonitorMetrics:
             ("deployment_id", "model_version", "dataset_version"),
             registry=self.registry,
         )
+        self.prediction_high_risk_live_share = Gauge(
+            "wcrs_monitor_prediction_high_risk_live_share",
+            "Share of successful live model predictions labeled high_risk in ready deployment windows (independent of repayment outcomes).",
+            ("deployment_id", "model_version", "dataset_version"),
+            registry=self.registry,
+        )
+        self.prediction_baseline_available = Gauge(
+            "wcrs_monitor_prediction_baseline_available",
+            "Whether an offline model baseline high-risk share is available for the deployment model_version and dataset_version (1=available, 0=unavailable).",
+            ("deployment_id", "model_version", "dataset_version"),
+            registry=self.registry,
+        )
+        self.prediction_high_risk_baseline_share = Gauge(
+            "wcrs_monitor_prediction_high_risk_baseline_share",
+            "Offline reference-dataset high-risk share predicted by the deployment model_version (emitted only when baseline_available=1).",
+            ("deployment_id", "model_version", "dataset_version"),
+            registry=self.registry,
+        )
+        self.prediction_high_risk_share_change_pp = Gauge(
+            "wcrs_monitor_prediction_high_risk_share_change_pp",
+            "Signed percentage-point change in live high-risk model prediction share vs baseline ((live - baseline) * 100; emitted only when baseline_available=1).",
+            ("deployment_id", "model_version", "dataset_version"),
+            registry=self.registry,
+        )
 
         self.evaluation_status.set(0.0)
         self.last_success_timestamp_seconds.set(0.0)
@@ -149,6 +174,7 @@ class MonitorMetrics:
         duration_seconds: float,
         feature_metrics: tuple[FeatureDriftMetric, ...] = (),
         drifted_feature_shares: tuple[DriftedFeatureShareMetric, ...] = (),
+        prediction_metrics: tuple[PredictionDriftMetric, ...] = (),
     ) -> None:
         """Replace cached deployment readiness and drift gauges and mark evaluation healthy."""
         self.window_observations.clear()
@@ -159,6 +185,10 @@ class MonitorMetrics:
         self.feature_ks_statistic.clear()
         self.feature_ks_pvalue.clear()
         self.drifted_features_share.clear()
+        self.prediction_high_risk_live_share.clear()
+        self.prediction_baseline_available.clear()
+        self.prediction_high_risk_baseline_share.clear()
+        self.prediction_high_risk_share_change_pp.clear()
 
         for item in snapshot.deployments:
             labels = {
@@ -191,6 +221,30 @@ class MonitorMetrics:
                 "dataset_version": share_metric.dataset_version,
             }
             self.drifted_features_share.labels(**share_labels).set(share_metric.share)
+
+        for pred in prediction_metrics:
+            pred_labels = {
+                "deployment_id": str(pred.deployment_id),
+                "model_version": str(pred.model_version),
+                "dataset_version": pred.dataset_version,
+            }
+            self.prediction_high_risk_live_share.labels(**pred_labels).set(
+                pred.live_high_risk_share
+            )
+            self.prediction_baseline_available.labels(**pred_labels).set(
+                1.0 if pred.baseline_available else 0.0
+            )
+            if (
+                pred.baseline_available
+                and pred.baseline_high_risk_share is not None
+                and pred.high_risk_share_change_pp is not None
+            ):
+                self.prediction_high_risk_baseline_share.labels(**pred_labels).set(
+                    pred.baseline_high_risk_share
+                )
+                self.prediction_high_risk_share_change_pp.labels(**pred_labels).set(
+                    pred.high_risk_share_change_pp
+                )
 
         self.evaluation_status.set(1.0)
         self.last_success_timestamp_seconds.set(succeeded_at)

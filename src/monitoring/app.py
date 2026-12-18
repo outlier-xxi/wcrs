@@ -13,8 +13,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from src.common.log import configure_logging, logger
 from src.common.settings import MonitorSettings
 from src.db.engine import create_db_engine
+from src.monitoring.baselines import BaselineError, BaselineStore
 from src.monitoring.drift import evaluate_window_drift
 from src.monitoring.metrics import CONTENT_TYPE_LATEST, MonitorMetrics
+from src.monitoring.predictions import evaluate_prediction_drift
 from src.monitoring.profiles import ProfileError, ProfileStore
 from src.monitoring.readiness import evaluate_window_readiness
 
@@ -24,6 +26,7 @@ async def evaluate_once(app: FastAPI) -> bool:
     settings: MonitorSettings = app.state.settings
     metrics: MonitorMetrics = app.state.metrics
     profile_store: ProfileStore = app.state.profile_store
+    baseline_store: BaselineStore = app.state.baseline_store
     started = time.monotonic()
 
     try:
@@ -39,9 +42,15 @@ async def evaluate_once(app: FastAPI) -> bool:
                 profile_store=profile_store,
                 psi_warning_threshold=settings.monitor_psi_warning_threshold,
             )
+            prediction_metrics = await evaluate_prediction_drift(
+                conn,
+                snapshot=snapshot,
+                baseline_store=baseline_store,
+            )
     except (
         SQLAlchemyError,
         ProfileError,
+        BaselineError,
         OSError,
         TimeoutError,
         ValueError,
@@ -64,6 +73,7 @@ async def evaluate_once(app: FastAPI) -> bool:
         duration_seconds=elapsed,
         feature_metrics=drift_snapshot.feature_metrics,
         drifted_feature_shares=drift_snapshot.drifted_feature_shares,
+        prediction_metrics=prediction_metrics,
     )
     app.state.evaluation_ok = True
     active_ids = [str(d.deployment_id) for d in snapshot.deployments if d.is_active]
@@ -73,6 +83,7 @@ async def evaluate_once(app: FastAPI) -> bool:
         ready_deployments=sum(1 for d in snapshot.deployments if d.is_ready),
         feature_metrics=len(drift_snapshot.feature_metrics),
         drifted_feature_shares=len(drift_snapshot.drifted_feature_shares),
+        prediction_metrics=len(prediction_metrics),
         active_deployment_id=active_ids[0] if active_ids else None,
         duration_ms=round(elapsed * 1000, 3),
     )
@@ -147,6 +158,7 @@ def create_monitor_app(settings: MonitorSettings | None = None) -> FastAPI:
     app.state.settings = resolved_settings
     app.state.metrics = MonitorMetrics()
     app.state.profile_store = ProfileStore(resolved_settings.monitor_profiles_dir)
+    app.state.baseline_store = BaselineStore(resolved_settings.monitor_profiles_dir)
     app.state.evaluation_ok = False
 
     @app.get("/health/live")

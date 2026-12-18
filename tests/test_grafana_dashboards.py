@@ -243,6 +243,15 @@ def test_drift_overview_dashboard_covers_readiness_states_and_monitor_health() -
         assert f'wcrs_monitor_feature_psi{{feature="{feature_name}"}}' in joined
         assert f'wcrs_monitor_feature_ks_statistic{{feature="{feature_name}"}}' in joined
         assert f'wcrs_monitor_feature_ks_pvalue{{feature="{feature_name}"}}' in joined
+    assert "wcrs_monitor_prediction_high_risk_live_share" in joined
+    assert "wcrs_monitor_prediction_high_risk_baseline_share" in joined
+    assert "wcrs_monitor_prediction_high_risk_share_change_pp" in joined
+    assert "wcrs_monitor_prediction_baseline_available" in joined
+
+    lowered_dashboard = json.dumps(dashboard).lower()
+    assert "model prediction" in lowered_dashboard
+    assert "independent of repayment outcomes" in lowered_dashboard
+    assert "unavailable" in lowered_dashboard
 
     vl_targets = [
         (panel, target)
@@ -269,6 +278,11 @@ def test_observability_docs_cover_dashboards_and_initial_alert_conditions() -> N
     assert "wcrs_scoring_attempts_total" in content
     assert "wcrs_http_request_duration_seconds_bucket" in content
     assert "wcrs_active_model_info" in content
+    assert "wcrs_monitor_prediction_high_risk_live_share" in content
+    assert "wcrs_monitor_prediction_high_risk_baseline_share" in content
+    assert "wcrs_monitor_prediction_high_risk_share_change_pp" in content
+    assert "wcrs_monitor_prediction_baseline_available" in content
+    assert "independent of repayment outcomes" in content.lower()
     assert "0.01" in content
     assert "100" in content
     assert "0.5" in content or "500 ms" in content
