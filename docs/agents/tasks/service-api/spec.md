@@ -533,12 +533,15 @@ finite bucket boundaries below are in milliseconds.
 | HTTP | 1, 2.5, 5, 10, 25, 50, 75, 100, 150, 250, 500, 750, 1000, 1500, 2000, 3000, 5000 |
 | Scoring | 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 15, 25, 50, 75, 100, 150, 250, 500, 750, 1000, 1500, 2000 |
 
-### Grafana dashboards
+### Grafana dashboard
 
-- **Service overview** shows request throughput, HTTP statuses, p50, p95
+The [WCRS Overview](../../../observability.md#dashboard) dashboard includes
+these service API sections.
+
+- **Service** shows request throughput, HTTP statuses, p50, p95
   and p99 latency, in-flight requests, errors and recent error logs. Queue
   latency applies only when there is a queue.
-- **Scoring overview** shows the Active model and deployment, scoring
+- **Scoring** shows the Active model and deployment, scoring
   throughput and latency, success and failure counts, risk labels, submission
   volume by Source system, error codes and idempotency replays.
 

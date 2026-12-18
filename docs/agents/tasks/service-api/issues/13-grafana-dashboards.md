@@ -17,4 +17,4 @@ Exercise normal scoring, replay, raw testing, failure and rollback. Compare pane
 
 ## Comments
 
-Provisioned [service-overview.json](../../../../../docker/grafana/dashboards/service-overview.json) and [scoring-overview.json](../../../../../docker/grafana/dashboards/scoring-overview.json) via [dashboards.yaml](../../../../../docker/grafana/provisioning/dashboards/dashboards.yaml), with alert conditions documented in [observability.md](../../../../observability.md). Verified by [test_grafana_dashboards.py](../../../../../tests/test_grafana_dashboards.py).
+Provisioned the Service and Scoring views now available in [WCRS Overview](../../../../../docker/grafana/dashboards/wcrs-overview.json) via [dashboards.yaml](../../../../../docker/grafana/provisioning/dashboards/dashboards.yaml), with alert conditions documented in [observability.md](../../../../observability.md). Verified by [test_grafana_dashboards.py](../../../../../tests/test_grafana_dashboards.py).

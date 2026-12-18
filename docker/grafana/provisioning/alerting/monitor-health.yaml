@@ -3,7 +3,7 @@ apiVersion: 1
 groups:
   - orgId: 1
     name: wcrs-monitor-health
-    folder: WCRS
+    folder: Alert rules
     interval: 10s
     rules:
       - uid: wcrs-monitor-eval-failed
@@ -54,12 +54,12 @@ groups:
               maxDataPoints: 43200
               refId: B
               type: threshold
-        dashboardUid: wcrs-drift-overview
-        panelId: 1
         noDataState: OK
         executionErrorState: Alerting
         for: 1m
         annotations:
+          __dashboardUid__: wcrs-drift-overview
+          __panelId__: "1"
           summary: Drift monitor evaluation failed
           description: >
             The wcrs-monitor service is reachable, but its latest read-only
@@ -123,12 +123,12 @@ groups:
               maxDataPoints: 43200
               refId: B
               type: threshold
-        dashboardUid: wcrs-drift-overview
-        panelId: 2
         noDataState: Alerting
         executionErrorState: Alerting
         for: 1m
         annotations:
+          __dashboardUid__: wcrs-drift-overview
+          __panelId__: "2"
           summary: Drift monitor results are stale or target is missing
           description: >
             Either the wcrs-monitor scrape target is down/missing or its last

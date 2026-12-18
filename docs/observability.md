@@ -1,6 +1,6 @@
 # Observability and Alerts
 
-Grafana provisions read-only dashboards on startup via
+Grafana provisions a read-only dashboard via
 [dashboards.yaml](../docker/grafana/provisioning/dashboards/dashboards.yaml)
 against the `victoriametrics` and `victorialogs` datasources configured in
 [datasources.yaml](../docker/grafana/provisioning/datasources/datasources.yaml).
@@ -11,40 +11,33 @@ flowchart LR
     API -->|"fluentd JSON stdout"| FB["Fluent Bit"] --> VL["VictoriaLogs"]
     MON["Drift Monitor (src/monitoring/metrics.py)"] -->|"/metrics scrape"| VM
     MON -->|"fluentd JSON stdout"| FB
-    VM --> SO["Service Overview"]
-    VL --> SO
-    VM --> SC["Scoring Overview"]
-    VL --> SC
-    VM --> DR["Drift Overview"]
-    VL --> DR
+    VM --> GF["Grafana WCRS Overview"]
+    VL --> GF
 ```
 
-## Dashboards
+## Dashboard
 
-- **Service overview** ([service-overview.json](../docker/grafana/dashboards/service-overview.json)):
-  request throughput, HTTP status rates, p50/p95/p99 latency, in-flight requests,
-  5xx/4xx error counts, and recent `level:error` logs. Queue latency
-  (`wcrs_inference_queue_duration_seconds`) is omitted because synchronous
-  execution has no inference queue.
-- **Scoring overview** ([scoring-overview.json](../docker/grafana/dashboards/scoring-overview.json)):
-  the top row summarizes live predictions (`wcrs_predictions_total`), high-risk
-  share, scoring errors, and idempotent replays for the selected time range.
-  Prediction totals exclude raw predictions and replays. The charts show
-  attempts (`wcrs_scoring_attempts_total`), model scoring latency, high-risk
-  share, and new Scoring submissions by source from VictoriaLogs
-  `scoring_submission_created` events. Expand **Scoring diagnostics** for the
-  active model and deployment (`wcrs_active_model_info`), error codes, and
-  replays by source. An available API scrape with no recorded errors shows
-  zero. High-risk share and latency require scoring activity.
-- **Drift overview** ([drift-overview.json](../docker/grafana/dashboards/drift-overview.json)):
-  start with monitor health, time since the last successful evaluation
+Open **WCRS Overview** at the top level of **Dashboards**. Drift, Scoring, and
+Service are expanded on one scrolling page and share one time range. The
+[dashboard definition](../docker/grafana/dashboards/wcrs-overview.json)
+keeps the existing drift UID (`wcrs-drift-overview`) so existing alert links
+open their panels in **Drift**.
+
+When updating an existing Grafana instance, rename the old **WCRS** folder to
+**Alert rules** before reloading alert provisioning. This keeps the existing
+folder UID for the four Grafana-managed rules.
+
+- **Drift** shows monitor health, time since the last successful evaluation
   (`wcrs_monitor_last_success_timestamp_seconds`), and the active deployment's
   window state and observations. The schedule shows the configured lookback
   and evaluation interval. The PSI chart compares `requested_amount`,
   `employees`, `annual_revenue`, `revenue_per_employee`, and
   `requested_to_revenue` against the Reference dataset, alongside the warning
-  and high thresholds. The feature share (`wcrs_monitor_drifted_features_share`)
-  and the PSI chart require a fresh, successful evaluation with a ready window.
+  and high thresholds. **Drifted feature share**
+  (`wcrs_monitor_drifted_features_share`) shows the percentage of features
+  reaching the PSI warning threshold over time, with a 40% reference line for
+  the alert condition based on share. Both charts require a fresh, successful
+  evaluation with a ready window.
   Prediction panels compare the live high-risk share
   (`wcrs_monitor_prediction_high_risk_live_share`) with the offline model
   baseline (`wcrs_monitor_prediction_high_risk_baseline_share`) and show the
@@ -54,6 +47,17 @@ flowchart LR
   be unavailable. These predictions are independent of repayment outcomes.
   Expand **Drift diagnostics** for deployment identifiers, thresholds, KS
   statistics and p-values, and monitor logs.
+- **Scoring** summarizes live predictions (`wcrs_predictions_total`), high-risk
+  share, scoring errors, and idempotent replays for the selected time range.
+  Prediction totals exclude raw predictions and replays. The charts show
+  attempts (`wcrs_scoring_attempts_total`), model scoring latency, high-risk
+  share, and new Scoring submissions by source from VictoriaLogs
+  `scoring_submission_created` events. Expand **Scoring diagnostics** for the
+  active model and deployment (`wcrs_active_model_info`), error codes, and
+  replays by source. An available API scrape with no recorded errors shows
+  zero. High-risk share and latency require scoring activity.
+- **Service** shows request throughput, HTTP status rates, p50/p95/p99 latency,
+  in-flight requests, 5xx/4xx error counts, and recent `level:error` logs.
 
 ## Initial alert conditions
 
@@ -86,7 +90,7 @@ service:wcrs-api _msg:scoring_failed fast_review_required:true
 
 Grafana provisions monitor health rules on startup from
 [monitor-health.yaml](../docker/grafana/provisioning/alerting/monitor-health.yaml)
-(`folder: WCRS`, evaluation interval `10s`, `victoriametrics` datasource):
+(`folder: Alert rules`, evaluation interval `10s`, `victoriametrics` datasource):
 
 | Rule UID | Severity | Condition | `for` | `noDataState` |
 | --- | --- | --- | --- | --- |
@@ -117,7 +121,7 @@ Grafana provisions monitor health rules on startup from
 
 Grafana provisions sustained drift rules on startup from
 [drift-alerts.yaml](../docker/grafana/provisioning/alerting/drift-alerts.yaml)
-(`folder: WCRS`, evaluation interval `10s`, `victoriametrics` datasource):
+(`folder: Alert rules`, evaluation interval `10s`, `victoriametrics` datasource):
 
 | Rule UID | Severity | Condition | `for` | `noDataState` |
 | --- | --- | --- | --- | --- |
@@ -132,9 +136,8 @@ Grafana provisions sustained drift rules on startup from
   baseline-unavailable windows never fire drift alerts.
 - **Persistence (`for: 1m`)**: conditions must hold across 6 consecutive `10s`
   Grafana evaluations before firing.
-- **KS diagnosis**: when either drift alert fires, open
-  [drift-overview.json](../docker/grafana/dashboards/drift-overview.json)
-  (`wcrs-drift-overview`) and inspect per-feature PSI (`wcrs_monitor_feature_psi`),
+- **KS diagnosis**: when either drift alert fires, open **Drift** in **WCRS
+  Overview** and inspect per-feature PSI (`wcrs_monitor_feature_psi`),
   two-sample KS statistic (`wcrs_monitor_feature_ks_statistic`), and KS p-value
   (`wcrs_monitor_feature_ks_pvalue`) across `requested_amount`, `employees`,
   `annual_revenue`, `revenue_per_employee`, and `requested_to_revenue` to

@@ -177,7 +177,7 @@ def test_provisioned_monitor_health_alerts_cover_failures_and_staleness() -> Non
     assert isinstance(groups, list) and len(groups) == 1
     group = groups[0]
     assert group["orgId"] == 1
-    assert group["folder"] == "WCRS"
+    assert group["folder"] == "Alert rules"
     assert group["name"] == "wcrs-monitor-health"
     assert group["interval"] == "10s"
 
@@ -192,6 +192,8 @@ def test_provisioned_monitor_health_alerts_cover_failures_and_staleness() -> Non
     assert eval_failed["executionErrorState"] == "Alerting"
     assert eval_failed["for"] == "1m"
     assert eval_failed["isPaused"] is False
+    assert eval_failed["annotations"]["__dashboardUid__"] == "wcrs-drift-overview"
+    assert eval_failed["annotations"]["__panelId__"] == "1"
     eval_query = eval_failed["data"][0]
     assert eval_query["datasourceUid"] == "victoriametrics"
     eval_expr = eval_query["model"]["expr"]
@@ -204,6 +206,8 @@ def test_provisioned_monitor_health_alerts_cover_failures_and_staleness() -> Non
     assert stale_rule["executionErrorState"] == "Alerting"
     assert stale_rule["for"] == "1m"
     assert stale_rule["isPaused"] is False
+    assert stale_rule["annotations"]["__dashboardUid__"] == "wcrs-drift-overview"
+    assert stale_rule["annotations"]["__panelId__"] == "2"
     stale_query = stale_rule["data"][0]
     assert stale_query["datasourceUid"] == "victoriametrics"
     stale_expr = stale_query["model"]["expr"]
@@ -896,7 +900,7 @@ def test_provisioned_drift_alerts_cover_feature_and_prediction_gating() -> None:
     assert isinstance(groups, list) and len(groups) == 1
     group = groups[0]
     assert group["orgId"] == 1
-    assert group["folder"] == "WCRS"
+    assert group["folder"] == "Alert rules"
     assert group["name"] == "wcrs-drift-alerts"
     assert group["interval"] == "10s"
 
@@ -910,7 +914,8 @@ def test_provisioned_drift_alerts_cover_feature_and_prediction_gating() -> None:
     assert feature_rule["noDataState"] == "OK"
     assert feature_rule["for"] == "1m"
     assert feature_rule["isPaused"] is False
-    assert feature_rule["dashboardUid"] == "wcrs-drift-overview"
+    assert feature_rule["annotations"]["__dashboardUid__"] == "wcrs-drift-overview"
+    assert feature_rule["annotations"]["__panelId__"] == "13"
     feature_query = feature_rule["data"][0]
     assert feature_query["datasourceUid"] == "victoriametrics"
     feature_expr = feature_query["model"]["expr"]
@@ -927,13 +932,14 @@ def test_provisioned_drift_alerts_cover_feature_and_prediction_gating() -> None:
     assert "2 * max(wcrs_monitor_evaluation_interval_seconds) + 30" in feature_expr
     feature_desc = str(feature_rule["annotations"]["description"])
     assert "ks" in feature_desc.lower()
-    assert "wcrs-drift-overview" in feature_desc
+    assert "WCRS Overview" in feature_desc
 
     pred_rule = rules["wcrs-drift-prediction-sustained"]
     assert pred_rule["noDataState"] == "OK"
     assert pred_rule["for"] == "1m"
     assert pred_rule["isPaused"] is False
-    assert pred_rule["dashboardUid"] == "wcrs-drift-overview"
+    assert pred_rule["annotations"]["__dashboardUid__"] == "wcrs-drift-overview"
+    assert pred_rule["annotations"]["__panelId__"] == "29"
     pred_query = pred_rule["data"][0]
     assert pred_query["datasourceUid"] == "victoriametrics"
     pred_expr = pred_query["model"]["expr"]
@@ -948,7 +954,7 @@ def test_provisioned_drift_alerts_cover_feature_and_prediction_gating() -> None:
     assert "2 * max(wcrs_monitor_evaluation_interval_seconds) + 30" in pred_expr
     pred_desc = str(pred_rule["annotations"]["description"])
     assert "ks" in pred_desc.lower()
-    assert "wcrs-drift-overview" in pred_desc
+    assert "WCRS Overview" in pred_desc
 
 
 def test_docs_cover_drift_alerts_ks_diagnosis_and_verification_exercise() -> None:
