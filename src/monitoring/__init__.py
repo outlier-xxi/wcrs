@@ -1,1 +1,1 @@
-"""Read-only drift monitoring service and window readiness evaluation."""
+"""Drift monitoring service, readiness evaluation, and local traffic generation tools."""
