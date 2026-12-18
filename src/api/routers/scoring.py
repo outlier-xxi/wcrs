@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Request, status
 from pydantic import AwareDatetime
 
+from src.api.company_details import UtcAwareDatetime
 from src.api.deployments import (
     CreateModelDeploymentRequest,
     ModelDeploymentResponse,
@@ -15,6 +16,11 @@ from src.api.deployments import (
     list_model_deployments,
 )
 from src.api.pagination import Page, PaginationQuery
+from src.api.predictions import (
+    RawPredictionRequest,
+    RawPredictionResponse,
+    predict_raw,
+)
 from src.api.registry import (
     CreateModelRequest,
     CreateModelVersionRequest,
@@ -27,11 +33,28 @@ from src.api.registry import (
     register_model,
     register_model_version,
 )
+from src.api.scoring_results import (
+    ExecutionMode,
+    RiskLabel,
+    ScoringResultResponse,
+    ScoringResultStatus,
+    get_scoring_result,
+    list_scoring_results,
+)
+from src.api.scoring_submissions import SourceSystem
 
 
 def create_scoring_router() -> APIRouter:
     """Create the Scoring API router."""
     router = APIRouter(prefix="/api/v1/scoring", tags=["scoring"])
+
+    @router.post("/predictions", status_code=status.HTTP_200_OK)
+    async def create_raw_prediction_endpoint(
+        request: Request,
+        payload: RawPredictionRequest,
+    ) -> RawPredictionResponse:
+        """Evaluate a raw risk prediction without recording scoring history."""
+        return await predict_raw(request, payload)
 
     @router.post("/models", status_code=status.HTTP_201_CREATED)
     async def create_model_endpoint(
@@ -121,5 +144,38 @@ def create_scoring_router() -> APIRouter:
     ) -> ModelDeploymentResponse:
         """Retrieve a single model deployment by UUID."""
         return await get_model_deployment(request, deployment_id)
+
+    @router.get("/scoring-results")
+    async def list_scoring_results_endpoint(
+        request: Request,
+        pagination: PaginationQuery,
+        submission_id: Annotated[UUID | None, Query()] = None,
+        status: Annotated[ScoringResultStatus | None, Query()] = None,
+        risk_label: Annotated[RiskLabel | None, Query()] = None,
+        source_system: Annotated[SourceSystem | None, Query()] = None,
+        execution_mode: Annotated[ExecutionMode | None, Query()] = None,
+        created_from: Annotated[UtcAwareDatetime | None, Query()] = None,
+        created_to: Annotated[UtcAwareDatetime | None, Query()] = None,
+    ) -> Page[ScoringResultResponse]:
+        """List recorded scoring results across sources for troubleshooting."""
+        return await list_scoring_results(
+            request,
+            pagination,
+            source_system=source_system,
+            submission_id=submission_id,
+            result_status=status,
+            risk_label=risk_label,
+            execution_mode=execution_mode,
+            created_from=created_from,
+            created_to=created_to,
+        )
+
+    @router.get("/scoring-results/{result_id}")
+    async def get_scoring_result_endpoint(
+        request: Request,
+        result_id: UUID,
+    ) -> ScoringResultResponse:
+        """Retrieve a single recorded scoring result by UUID for troubleshooting."""
+        return await get_scoring_result(request, result_id)
 
     return router

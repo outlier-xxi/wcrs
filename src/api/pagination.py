@@ -81,14 +81,34 @@ def decode_cursor(
     return parsed
 
 
-def encode_keyset_cursor(timestamp: datetime, row_id: int) -> str:
+def encode_keyset_cursor(
+    timestamp: datetime,
+    row_id: int,
+    *,
+    scope: str | None = None,
+) -> str:
     """Encode a deterministic `(timestamp, id)` keyset cursor in UTC."""
-    return encode_cursor({"ts": timestamp.astimezone(UTC).isoformat(), "id": row_id})
+    payload: dict[str, Any] = {
+        "ts": timestamp.astimezone(UTC).isoformat(),
+        "id": row_id,
+    }
+    if scope is not None:
+        payload["scope"] = scope
+    return encode_cursor(payload)
 
 
-def decode_keyset_cursor(token: str) -> tuple[datetime, int]:
+def decode_keyset_cursor(
+    token: str,
+    *,
+    expected_scope: str | None = None,
+) -> tuple[datetime, int]:
     """Decode and validate a `(timestamp, id)` keyset cursor."""
-    payload = decode_cursor(token, required_keys=("ts", "id"))
+    required_keys: tuple[str, ...] = (
+        ("ts", "id", "scope") if expected_scope is not None else ("ts", "id")
+    )
+    payload = decode_cursor(token, required_keys=required_keys)
+    if expected_scope is not None and payload["scope"] != expected_scope:
+        raise _invalid_cursor_error()
     raw_ts = payload["ts"]
     raw_id = payload["id"]
     if (
@@ -105,6 +125,27 @@ def decode_keyset_cursor(token: str) -> tuple[datetime, int]:
     if parsed_ts.tzinfo is None:
         raise _invalid_cursor_error()
     return parsed_ts.astimezone(UTC), raw_id
+
+
+def validate_date_range(
+    range_from: datetime | None,
+    range_to: datetime | None,
+    *,
+    from_field: str = "created_from",
+    to_field: str = "created_to",
+) -> None:
+    """Validate an inclusive UTC date range, raising 422 VALIDATION_ERROR if inverted."""
+    if range_from is not None and range_to is not None and range_from > range_to:
+        raise ApiError(
+            ErrorCode.VALIDATION_ERROR,
+            details=[
+                ErrorDetail(
+                    field=from_field,
+                    code="INVALID_RANGE",
+                    message=f"{from_field} must be less than or equal to {to_field}.",
+                )
+            ],
+        )
 
 
 def build_page[RowT, ItemT](
