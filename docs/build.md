@@ -114,6 +114,8 @@ All host ports bind to `127.0.0.1` and can be overridden in `.env` or the shell:
 | `GRAFANA_ADMIN_PASSWORD` | `admin` | Grafana admin password (override in ignored `.env`) |
 
 Configuration files live under [docker/victoriametrics/prometheus.yml](../docker/victoriametrics/prometheus.yml),
-[docker/fluent-bit/fluent-bit.conf](../docker/fluent-bit/fluent-bit.conf), and
-[docker/grafana/provisioning/datasources/datasources.yaml](../docker/grafana/provisioning/datasources/datasources.yaml).
+[docker/fluent-bit/fluent-bit.conf](../docker/fluent-bit/fluent-bit.conf),
+[docker/grafana/provisioning/datasources/datasources.yaml](../docker/grafana/provisioning/datasources/datasources.yaml),
+and [docker/grafana/provisioning/dashboards/dashboards.yaml](../docker/grafana/provisioning/dashboards/dashboards.yaml).
+See [observability](observability.md) for dashboard coverage and initial alert conditions.
 Keep non-default credentials in `.env` (git-ignored), never in tracked files.
