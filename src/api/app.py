@@ -10,6 +10,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.routing import BaseRoute
 
+from src.api.errors import install_error_handlers
 from src.api.routers.business import create_business_router
 from src.api.routers.operational import create_operational_router
 from src.api.routers.scoring import create_scoring_router
@@ -115,5 +116,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         base_path="",
         routes=operational_router.routes,
     )
+
+    install_error_handlers(app)
 
     return app
