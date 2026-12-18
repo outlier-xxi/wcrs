@@ -8,13 +8,17 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
 
-class DatabaseSettings(BaseSettings):
-    """Shared database connection and runtime metadata configuration."""
+class RuntimeSettings(BaseSettings):
+    """Service metadata shared by the API, monitor and traffic generator."""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     environment: str = "local"
     build_version: str = "0.1.0"
+
+
+class DatabaseSettings(RuntimeSettings):
+    """Shared database connection configuration."""
 
     db_host: str = "127.0.0.1"
     db_port: int = 5432

@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from src.api.money import format_eur_decimal
 from src.api.schemas import SourceSystem
 from src.common.log import configure_logging, logger
+from src.common.settings import RuntimeSettings
 
 app = typer.Typer(add_completion=False, help="Opt-in Business API traffic generator.")
 
@@ -564,8 +565,8 @@ async def run_traffic(
     )
 
 
-async def _run_with_signals(config: TrafficConfig) -> TrafficRunResult:
-    """Run traffic generation while handling SIGINT and SIGTERM gracefully."""
+async def _run_with_signals(config: TrafficConfig, *, repeat: bool) -> None:
+    """Run sequential cycles until interrupted, preserving pacing across cycles."""
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
     installed: list[signal.Signals] = []
@@ -574,7 +575,13 @@ async def _run_with_signals(config: TrafficConfig) -> TrafficRunResult:
             loop.add_signal_handler(sig, stop_event.set)
             installed.append(sig)
     try:
-        return await run_traffic(config, stop_event=stop_event)
+        while not stop_event.is_set():
+            deadline = time.monotonic() + config.duration
+            await run_traffic(config, stop_event=stop_event)
+            if not repeat:
+                break
+            # The last submission starts one interval before the cycle ends.
+            await _wait_for_next_slot(deadline - time.monotonic(), stop_event)
     finally:
         for sig in installed:
             with suppress(NotImplementedError, RuntimeError, ValueError):
@@ -604,8 +611,11 @@ def main(
     ] = _DEFAULT_RATE,
     duration: Annotated[
         float,
-        typer.Option(help="Total bounded run duration in seconds (> 0)."),
+        typer.Option(help="Duration of each cycle in seconds (> 0)."),
     ] = _DEFAULT_DURATION,
+    repeat: Annotated[
+        bool, typer.Option("--repeat", help="Repeat the selected phases until stopped.")
+    ] = False,
     seed: Annotated[
         int,
         typer.Option(help="Random seed for reproducible sampling and retries."),
@@ -623,8 +633,13 @@ def main(
         typer.Option(help="Per-request HTTP timeout in seconds (> 0)."),
     ] = 5.0,
 ) -> None:
-    """Run bounded reproducible scoring traffic against the Business API."""
-    configure_logging(service="wcrs-traffic")
+    """Run reproducible scoring traffic against the Business API."""
+    runtime = RuntimeSettings()
+    configure_logging(
+        service="wcrs-traffic",
+        environment=runtime.environment,
+        build_version=runtime.build_version,
+    )
     if not dataset_path.is_file():
         raise typer.BadParameter(
             f"Reference dataset file not found: {dataset_path}",
@@ -658,7 +673,7 @@ def main(
     except ValidationError as exc:
         raise typer.BadParameter(str(exc)) from exc
 
-    asyncio.run(_run_with_signals(config))
+    asyncio.run(_run_with_signals(config, repeat=repeat))
 
 
 if __name__ == "__main__":

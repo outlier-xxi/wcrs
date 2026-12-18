@@ -177,7 +177,7 @@ flowchart LR
 
 ## Local traffic simulation
 
-Starting Docker Compose generates no synthetic Scoring submissions. Run the
+Default Compose startup generates no synthetic Scoring submissions. Run the
 [Python CLI](../src/monitoring/traffic.py) manually once the local stack is ready.
 It defaults to 5 new submissions per second for 900 seconds, with 1,500
 submissions planned for each of the baseline, shifted, and recovery phases.
@@ -196,6 +196,53 @@ The CLI stops automatically at the end of the run. Press Ctrl+C or send
 SIGTERM to stop early and let the current submission finish. The
 `traffic_phase_summary` records report planned and attempted submissions,
 successes, replays, errors, and high-risk share without logging financial inputs.
+
+### Recurring traffic
+
+Use an isolated local stack with the [database credentials](build.md#postgresql-18)
+and a readable Reference dataset. The optional `traffic` service waits for
+API readiness and runs the same CLI with `--repeat`. At two new submissions
+per second it plans 172,800 persisted submissions per day. Stopping the
+generator leaves existing results in the database.
+
+Start the demo with a three-minute monitor window and 15-second evaluations.
+The standard 24-hour window blends many cycles together.
+
+```bash
+MONITOR_WINDOW_HOURS=0.05 MONITOR_INTERVAL_SECONDS=15 \
+  docker compose --profile traffic up -d --build
+docker compose logs -f traffic
+```
+
+By default each 900-second cycle splits evenly into baseline, shifted and
+recovery phases. Set `TRAFFIC_PHASE=baseline` for steady traffic. Override
+`TRAFFIC_RATE` (2 per second), `TRAFFIC_DURATION` (900 seconds per cycle),
+`TRAFFIC_SHIFT_FACTOR` (2.5), `TRAFFIC_RETRY_RATE` (0.1) or
+`TRAFFIC_DATASET_PATH` (host path to the JSONL file) as needed.
+To change the running generator alone, then stop it and restore monitor defaults, run
+
+```bash
+TRAFFIC_RATE=5 TRAFFIC_PHASE=baseline docker compose up -d --no-deps traffic
+docker compose stop traffic
+docker compose up -d --no-deps monitor
+```
+
+### Continuous traffic on dev
+
+[Dev deployment](../deploy/deploy-dev.sh) enables traffic automatically through
+the [Compose override](../compose.deploy.yaml). It uses the four scoring inputs
+from [139 reference applications](../deploy/traffic-0.0.1.jsonl) because deployment
+excludes the local data directory. The monitor defaults to a three-minute window
+and 15-second evaluations on dev. Synthetic submissions persist and contribute
+to the same monitoring metrics as manual submissions.
+
+All long-running dev services use `restart: always`. Docker restarts them when
+the daemon returns, including manually stopped containers. The one-shot migration
+job stays stopped. To pause traffic until Docker restarts or the next deployment,
+run `docker compose stop traffic` in the deployment directory. Resume with
+`docker compose start traffic`. To persist rate
+or phase changes across deployments, set the variables above in the deployment
+`.env` and run `docker compose up -d --no-deps traffic`.
 
 ### Localhost drift alert verification exercise
 

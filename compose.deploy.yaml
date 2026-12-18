@@ -1,25 +1,39 @@
 services:
   db:
-    restart: unless-stopped
+    restart: always
 
   api:
-    restart: unless-stopped
+    restart: always
     ports: !override
       - "0.0.0.0:${API_PORT:-8260}:8000"
 
+  traffic:
+    profiles: !reset []
+    restart: always
+    volumes:
+      - type: bind
+        source: ${TRAFFIC_DATASET_PATH:-./deploy/traffic-0.0.1.jsonl}
+        target: /dataset.jsonl
+        read_only: true
+        bind:
+          create_host_path: false
+
   monitor:
-    restart: unless-stopped
+    restart: always
+    environment:
+      MONITOR_WINDOW_HOURS: ${MONITOR_WINDOW_HOURS:-0.05}
+      MONITOR_INTERVAL_SECONDS: ${MONITOR_INTERVAL_SECONDS:-15}
 
   victoriametrics:
-    restart: unless-stopped
+    restart: always
 
   victorialogs:
-    restart: unless-stopped
+    restart: always
 
   fluent-bit:
-    restart: unless-stopped
+    restart: always
 
   grafana:
-    restart: unless-stopped
+    restart: always
     ports: !override
       - "0.0.0.0:${GRAFANA_PORT:-13000}:3000"

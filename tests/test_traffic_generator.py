@@ -82,6 +82,17 @@ def _write_jsonl(path: Path, rows: list[dict[str, object]]) -> Path:
     return path
 
 
+def test_deployment_traffic_matches_seeded_companies() -> None:
+    """The dev deployment has no local data directory."""
+    root = Path(__file__).resolve().parents[1]
+    companies = (root / "migrations/seed_data/companies.jsonl").read_text()
+    applications = load_reference_applications(root / "deploy/traffic-0.0.1.jsonl")
+    assert len(applications) == 139
+    assert {app.tax_id for app in applications} == {
+        json.loads(line)["tax_id"] for line in companies.splitlines()
+    }
+
+
 def test_load_reference_applications_and_phase_scaling(tmp_path: Path) -> None:
     """Load dataset rows as exact Decimals and scale only the shifted phase."""
     dataset_path = _write_jsonl(tmp_path / "dataset.jsonl", SAMPLE_ROWS)
@@ -478,6 +489,35 @@ async def test_run_traffic_transient_5xx_retry_counts_only_final_outcome(
     )
     s3 = res_503_then_503.phases[0]
     assert (s3.attempted, s3.successes, s3.replays, s3.errors) == (1, 0, 0, 1)
+
+
+def test_cli_repeat_waits_between_cycles_and_stops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Repeat a single phase and honor shutdown during the inter-cycle wait."""
+    dataset_path = _write_jsonl(tmp_path / "dataset.jsonl", SAMPLE_ROWS)
+    phases: list[str] = []
+
+    async def fake_run(
+        config: TrafficConfig, *, stop_event: asyncio.Event
+    ) -> TrafficRunResult:
+        phases.append(config.phase)
+        assert len(phases) <= 2
+        return TrafficRunResult(seed=config.seed, stopped_early=False, phases=[])
+
+    async def fake_wait(delay: float, stop_event: asyncio.Event) -> bool:
+        assert 0 < delay <= 900
+        if len(phases) == 2:
+            stop_event.set()
+        return stop_event.is_set()
+
+    monkeypatch.setattr("src.monitoring.traffic.run_traffic", fake_run)
+    monkeypatch.setattr("src.monitoring.traffic._wait_for_next_slot", fake_wait)
+    result = CliRunner().invoke(
+        app, ["--dataset-path", str(dataset_path), "--phase", "baseline", "--repeat"]
+    )
+    assert result.exit_code == 0, result.output
+    assert phases == ["baseline", "baseline"]
 
 
 def test_cli_defaults_overrides_and_bounds(
