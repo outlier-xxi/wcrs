@@ -17,7 +17,7 @@ from src.api.metrics import ServiceMetrics, install_metrics_middleware
 from src.api.routers.business import create_business_router
 from src.api.routers.operational import create_operational_router
 from src.api.routers.scoring import create_scoring_router
-from src.common.log import logger
+from src.common.log import configure_logging, logger
 from src.common.settings import Settings
 from src.db.engine import create_db_engine
 from src.scoring.cache import ModelVersionCache
@@ -59,6 +59,11 @@ def _register_openapi_surface(
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build the FastAPI service with lifespan-managed PostgreSQL pool."""
     resolved_settings = settings or Settings()
+    configure_logging(
+        service=resolved_settings.service_name,
+        environment=resolved_settings.environment,
+        build_version=resolved_settings.build_version,
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

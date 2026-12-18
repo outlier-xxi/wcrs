@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
+import structlog
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -205,6 +206,10 @@ async def get_scoring_result(
         row = (await conn.execute(stmt)).mappings().one_or_none()
     if row is None:
         raise ApiError(ErrorCode.RESULT_NOT_FOUND)
+    structlog.contextvars.bind_contextvars(
+        submission_id=str(row["submission_id"]),
+        result_id=str(row["result_id"]),
+    )
     return _row_to_scoring_result(row)
 
 

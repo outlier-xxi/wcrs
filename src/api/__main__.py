@@ -16,6 +16,7 @@ def main() -> None:
         interface=Interfaces.ASGI,
         workers=1,
         factory=True,
+        log_access=False,
     ).serve()
 
 

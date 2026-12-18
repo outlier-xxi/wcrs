@@ -41,7 +41,7 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-    command: uv run granian --interface asgi --host 0.0.0.0 --port 8000 --workers 1 --factory src.api.app:create_app
+    command: uv run granian --interface asgi --host 0.0.0.0 --port 8000 --workers 1 --factory --no-access-log src.api.app:create_app
 
 volumes:
   pgdata:
