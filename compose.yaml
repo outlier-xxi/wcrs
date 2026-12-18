@@ -41,7 +41,80 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+    logging:
+      driver: fluentd
+      options:
+        fluentd-address: "127.0.0.1:${FLUENTBIT_PORT:-24224}"
+        fluentd-async: "true"
+        fluentd-retry-wait: "1s"
+        fluentd-buffer-limit: "4194304"
+        fluentd-sub-second-precision: "true"
+        mode: "non-blocking"
+        max-buffer-size: "4m"
+        tag: "wcrs.api"
     command: uv run granian --interface asgi --host 0.0.0.0 --port 8000 --workers 1 --factory --no-access-log src.api.app:create_app
+  victoriametrics:
+    image: victoriametrics/victoria-metrics:v1.145.0
+    command:
+      - -storageDataPath=/victoria-metrics-data
+      - -retentionPeriod=${METRICS_RETENTION:-30d}
+      - -promscrape.config=/etc/victoriametrics/prometheus.yml
+      - -httpListenAddr=:8428
+    volumes:
+      - vmdata:/victoria-metrics-data
+      - ./docker/victoriametrics/prometheus.yml:/etc/victoriametrics/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:${VM_PORT:-8428}:8428"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8428/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  victorialogs:
+    image: victoriametrics/victoria-logs:v1.56.0
+    command:
+      - -storageDataPath=/victoria-logs-data
+      - -retentionPeriod=${LOGS_RETENTION:-14d}
+      - -httpListenAddr=:9428
+    volumes:
+      - vldata:/victoria-logs-data
+    ports:
+      - "127.0.0.1:${VL_PORT:-9428}:9428"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9428/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  fluent-bit:
+    image: fluent/fluent-bit:latest
+    command:
+      - /fluent-bit/bin/fluent-bit
+      - -c
+      - /etc/fluent-bit/fluent-bit.conf
+    volumes:
+      - ./docker/fluent-bit/fluent-bit.conf:/etc/fluent-bit/fluent-bit.conf:ro
+      - ./docker/fluent-bit/parsers.conf:/etc/fluent-bit/parsers.conf:ro
+    ports:
+      - "127.0.0.1:${FLUENTBIT_PORT:-24224}:24224"
+  grafana:
+    image: grafana/grafana:latest
+    environment:
+      GF_INSTALL_PLUGINS: victoriametrics-logs-datasource
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+    volumes:
+      - grafanadata:/var/lib/grafana
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
 volumes:
   pgdata:
+  vmdata:
+  vldata:
+  grafanadata:
