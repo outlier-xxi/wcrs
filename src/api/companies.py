@@ -45,7 +45,7 @@ def _is_unique_violation(exc: IntegrityError) -> bool:
 
 
 @asynccontextmanager
-async def _db_connection(
+async def db_connection(
     engine: AsyncEngine,
     settings: Settings,
     *,
@@ -109,7 +109,7 @@ def _require_not_future_date(value: date) -> date:
     return value
 
 
-def _ensure_utc(value: datetime) -> datetime:
+def ensure_utc(value: datetime) -> datetime:
     """Normalize timestamps to UTC for consistent ISO 8601 serialization."""
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
@@ -136,7 +136,7 @@ PastOrPresentDate = Annotated[
     BeforeValidator(_reject_non_date_input),
     AfterValidator(_require_not_future_date),
 ]
-UtcDatetime = Annotated[datetime, AfterValidator(_ensure_utc)]
+UtcDatetime = Annotated[datetime, AfterValidator(ensure_utc)]
 
 
 class RegionItem(BaseModel):
@@ -316,7 +316,7 @@ def create_companies_router() -> APIRouter:
         """Register a new Company and return its complete public record."""
         engine: AsyncEngine = request.app.state.db_engine
         settings: Settings = request.app.state.settings
-        async with _db_connection(engine, settings, transactional=True) as conn:
+        async with db_connection(engine, settings, transactional=True) as conn:
             region_id, ine_code, region_name = await _resolve_region(
                 conn, payload.ine_community_code
             )
@@ -368,7 +368,7 @@ def create_companies_router() -> APIRouter:
         """Retrieve a Company by normalized Tax ID."""
         engine: AsyncEngine = request.app.state.db_engine
         settings: Settings = request.app.state.settings
-        async with _db_connection(engine, settings) as conn:
+        async with db_connection(engine, settings) as conn:
             return await _fetch_company(conn, Company.tax_id == payload.tax_id)
 
     @router.get("/companies/{company_id}", response_model=CompanyResponse)
@@ -376,7 +376,7 @@ def create_companies_router() -> APIRouter:
         """Retrieve a Company by its public UUID."""
         engine: AsyncEngine = request.app.state.db_engine
         settings: Settings = request.app.state.settings
-        async with _db_connection(engine, settings) as conn:
+        async with db_connection(engine, settings) as conn:
             return await _fetch_company(conn, Company.uuid == company_id)
 
     @router.patch("/companies/{company_id}", response_model=CompanyResponse)
@@ -388,7 +388,7 @@ def create_companies_router() -> APIRouter:
         """Update allowed mutable Company fields without modifying financial snapshots."""
         engine: AsyncEngine = request.app.state.db_engine
         settings: Settings = request.app.state.settings
-        async with _db_connection(engine, settings, transactional=True) as conn:
+        async with db_connection(engine, settings, transactional=True) as conn:
             existing_id = await conn.scalar(
                 sa.select(Company.id).where(Company.uuid == company_id)
             )
@@ -425,7 +425,7 @@ def create_companies_router() -> APIRouter:
         stmt = sa.select(Region.ine_community_code, Region.name).order_by(
             Region.ine_community_code.asc()
         )
-        async with _db_connection(engine, settings) as conn:
+        async with db_connection(engine, settings) as conn:
             rows = (await conn.execute(stmt)).mappings().all()
         return RegionListResponse(
             items=[
@@ -443,7 +443,7 @@ def create_companies_router() -> APIRouter:
         engine: AsyncEngine = request.app.state.db_engine
         settings: Settings = request.app.state.settings
         stmt = sa.select(Sector.nace_code, Sector.name).order_by(Sector.nace_code.asc())
-        async with _db_connection(engine, settings) as conn:
+        async with db_connection(engine, settings) as conn:
             rows = (await conn.execute(stmt)).mappings().all()
         return SectorListResponse(
             items=[
