@@ -12,6 +12,7 @@ from src.monitoring.features import (
     extract_feature_values,
 )
 from src.monitoring.stats import (
+    PsiDriftSeverity,
     build_feature_histogram,
     classify_psi_drift,
     compute_drifted_feature_share,
@@ -182,11 +183,11 @@ def test_psi_threshold_boundaries_and_drifted_feature_share() -> None:
     assert len(expected_features) == 5
 
     # Exact boundaries around warning (0.10) and high drift (0.25).
-    assert classify_psi_drift(0.0) == "none"
+    assert classify_psi_drift(0.0) is PsiDriftSeverity.NONE
     assert classify_psi_drift(0.0999) == "none"
-    assert classify_psi_drift(0.10) == "warning"
+    assert classify_psi_drift(0.10) is PsiDriftSeverity.WARNING
     assert classify_psi_drift(0.2499) == "warning"
-    assert classify_psi_drift(0.25) == "high"
+    assert classify_psi_drift(0.25) is PsiDriftSeverity.HIGH
     assert classify_psi_drift(0.35) == "high"
 
     # Two flagged features (one exactly at 0.10, one exceeding both 0.10 and 0.25) -> 2/5 = 0.40.

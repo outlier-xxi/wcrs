@@ -100,6 +100,55 @@ def test_build_profile_rejects_invalid_dataset_manifest(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="employees"):
         build_profile(missing_cols_dir, tmp_path / "profiles")
 
+    bool_count_dir = _write_dataset(
+        tmp_path / "datasets",
+        version="0.0.6",
+        rows=[
+            {
+                "application_id": "RAW-0000",
+                "employees": 5,
+                "annual_revenue": 100000.0,
+                "requested_amount": 1000.0,
+            }
+        ],
+    )
+    stats_path = bool_count_dir / "stats.json"
+    stats_obj = json.loads(stats_path.read_text(encoding="utf-8"))
+    stats_obj["row_count"] = True
+    stats_path.write_text(json.dumps(stats_obj), encoding="utf-8")
+    with pytest.raises(ValueError, match="row count"):
+        build_profile(bool_count_dir, tmp_path / "profiles")
+
+    bool_emp_dir = _write_dataset(
+        tmp_path / "datasets",
+        version="0.0.7",
+        rows=[
+            {
+                "application_id": "RAW-0000",
+                "employees": True,
+                "annual_revenue": 100000.0,
+                "requested_amount": 1000.0,
+            }
+        ],
+    )
+    with pytest.raises(ValueError, match="employees"):
+        build_profile(bool_emp_dir, tmp_path / "profiles")
+
+    float_emp_dir = _write_dataset(
+        tmp_path / "datasets",
+        version="0.0.8",
+        rows=[
+            {
+                "application_id": "RAW-0000",
+                "employees": 1.5,
+                "annual_revenue": 100000.0,
+                "requested_amount": 1000.0,
+            }
+        ],
+    )
+    with pytest.raises(ValueError, match="employees"):
+        build_profile(float_emp_dir, tmp_path / "profiles")
+
 
 def test_profile_store_rejects_missing_tampered_or_invalid_profiles(
     tmp_path: Path,
