@@ -15,13 +15,13 @@ uv add <package>           # add a runtime dependency
 
 ## PostgreSQL 18
 
-From the repository root, set distinct `POSTGRES_PASSWORD`, `MIGRATOR_PASSWORD`
-and `APP_PASSWORD` values in the environment or an ignored `.env` file. For a
+From the repository root, set distinct `POSTGRES_PASSWORD`, `MIGRATOR_PASSWORD`,
+`APP_PASSWORD` and `MONITOR_PASSWORD` values in the environment or an ignored `.env` file. For a
 new local environment, generate the file once with the following command.
 
 ```bash
-(umask 077; set -C; printf 'POSTGRES_PASSWORD=%s\nMIGRATOR_PASSWORD=%s\nAPP_PASSWORD=%s\n' \
-  "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env)
+(umask 077; set -C; printf 'POSTGRES_PASSWORD=%s\nMIGRATOR_PASSWORD=%s\nAPP_PASSWORD=%s\nMONITOR_PASSWORD=%s\n' \
+  "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env)
 ```
 
 [Compose](../compose.yaml) binds to localhost on `DB_PORT` (default 5432).
@@ -61,8 +61,9 @@ Use a new migration to update databases that already applied the initial seeds.
 ### Verification and migrations
 
 Run the PostgreSQL tests only against a fresh, seeded test stack. Set
-`POSTGRES_PASSWORD`, `MIGRATOR_PASSWORD` and `APP_PASSWORD` in the environment or
-`.env`. When Compose uses a custom `DB_PORT`, use the same value for the tests.
+`POSTGRES_PASSWORD`, `MIGRATOR_PASSWORD`, `APP_PASSWORD`, and `MONITOR_PASSWORD`
+in the environment or `.env`. When Compose uses a custom `DB_PORT`, use the
+same value for the tests.
 The tests against the seeded database use the application role and roll back
 their writes. Migration tests create disposable databases with the `postgres`
 role, apply revisions as the migrator, and drop each database after the test.
@@ -93,6 +94,8 @@ dependencies on monitoring services.
 flowchart LR
     API["api (:8000)"] -->|"/metrics scrape"| VM["VictoriaMetrics (:8428)"]
     API -->|"async fluentd stdout"| FB["Fluent Bit (:24224)"]
+    MON["monitor (:8001)"] -->|"/metrics scrape"| VM
+    MON -->|"async fluentd stdout"| FB
     FB -->|"/insert/jsonline"| VL["VictoriaLogs (:9428)"]
     VM --> GF["Grafana (:3000)"]
     VL --> GF
@@ -103,6 +106,7 @@ All host ports bind to `127.0.0.1` and can be overridden in `.env` or the shell:
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `API_PORT` | `8000` | Service API host port |
+| `MONITOR_PORT` | `8001` | Drift monitor host port |
 | `DB_PORT` | `5432` | PostgreSQL host port |
 | `VM_PORT` | `8428` | VictoriaMetrics host port |
 | `VL_PORT` | `9428` | VictoriaLogs host port |

@@ -1,6 +1,6 @@
 # Observability and Alerts
 
-Grafana provisions two read-only dashboards on startup via
+Grafana provisions read-only dashboards on startup via
 [dashboards.yaml](../docker/grafana/provisioning/dashboards/dashboards.yaml)
 against the `victoriametrics` and `victorialogs` datasources configured in
 [datasources.yaml](../docker/grafana/provisioning/datasources/datasources.yaml).
@@ -9,10 +9,14 @@ against the `victoriametrics` and `victorialogs` datasources configured in
 flowchart LR
     API["Service API (src/api/metrics.py, src/common/log.py)"] -->|"/metrics scrape"| VM["VictoriaMetrics"]
     API -->|"fluentd JSON stdout"| FB["Fluent Bit"] --> VL["VictoriaLogs"]
+    MON["Drift Monitor (src/monitoring/metrics.py)"] -->|"/metrics scrape"| VM
+    MON -->|"fluentd JSON stdout"| FB
     VM --> SO["Service Overview"]
     VL --> SO
     VM --> SC["Scoring Overview"]
     VL --> SC
+    VM --> DR["Drift Overview"]
+    VL --> DR
 ```
 
 ## Dashboards
@@ -29,7 +33,26 @@ flowchart LR
   from VictoriaLogs `scoring_submission_created` events, error codes, and
   idempotency replays. Raw predictions (`wcrs_raw_predictions_total`) and
   replays (`wcrs_idempotency_replays_total`) are excluded from live prediction
-  totals. Drift panels are omitted and deferred to the drift monitoring spec.
+  totals. Drift panels live in a separate dashboard.
+- **Drift overview** ([drift-overview.json](../docker/grafana/dashboards/drift-overview.json)):
+  monitor evaluation status (`wcrs_monitor_evaluation_status`), last successful
+  evaluation age (`wcrs_monitor_last_success_timestamp_seconds`), configured
+  sample minimum (`wcrs_monitor_min_samples`), active deployment indicator
+  (`wcrs_monitor_deployment_active`), per-deployment observation counts
+  (`wcrs_monitor_window_observations`), readiness (`wcrs_monitor_window_ready`),
+  window state (`empty`, `collecting`, `ready` via `wcrs_monitor_window_state`),
+  PSI thresholds (`wcrs_monitor_psi_warning_threshold` at `0.10`,
+  `wcrs_monitor_psi_high_threshold` at `0.25`), drifted feature share
+  (`wcrs_monitor_drifted_features_share`), and ready-window feature drift
+  (`wcrs_monitor_feature_psi`, `wcrs_monitor_feature_ks_statistic`,
+  `wcrs_monitor_feature_ks_pvalue`) across `requested_amount`, `employees`,
+  `annual_revenue`, `revenue_per_employee`, and `requested_to_revenue`, plus
+  model prediction high-risk share (`wcrs_monitor_prediction_high_risk_live_share`),
+  offline model baseline (`wcrs_monitor_prediction_high_risk_baseline_share`),
+  signed percentage-point change (`wcrs_monitor_prediction_high_risk_share_change_pp`),
+  and baseline availability (`wcrs_monitor_prediction_baseline_available`,
+  distinguishing unavailable baselines from a measured zero). Prediction metrics
+  reflect model predictions only, independent of repayment outcomes.
 
 ## Initial alert conditions
 
@@ -57,3 +80,95 @@ rush-review failures with:
 ```text
 service:wcrs-api _msg:scoring_failed fast_review_required:true
 ```
+
+## Monitor health alerts
+
+Grafana provisions monitor health rules on startup from
+[monitor-health.yaml](../docker/grafana/provisioning/alerting/monitor-health.yaml)
+(`folder: WCRS`, evaluation interval `10s`, `victoriametrics` datasource):
+
+| Rule UID | Severity | Condition | `for` | `noDataState` |
+| --- | --- | --- | --- | --- |
+| `wcrs-monitor-eval-failed` | High | `(1 - max(wcrs_monitor_evaluation_status)) * on() (sum(wcrs_monitor_evaluations_total) > bool 0) * on() (max(up{job="wcrs-monitor"}) == bool 1) > 0` | `1m` | `OK` |
+| `wcrs-monitor-stale-or-missing` | High | `absent(up{job="wcrs-monitor"} == 1) or absent(wcrs_monitor_last_success_timestamp_seconds) or absent(wcrs_monitor_evaluation_interval_seconds) or ((time() - max(wcrs_monitor_last_success_timestamp_seconds)) > bool (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)) > 0` | `1m` | `Alerting` |
+
+- **Freshness limit**: `2 * wcrs_monitor_evaluation_interval_seconds + 30`
+  seconds (`1830 s` / `30.5 min` at the default `MONITOR_INTERVAL_SECONDS=900`),
+  allowing one missed or slow evaluation cycle plus scrape lag before alerting.
+- **Startup allowance**: both rules require a `1m` pending window (`for: 1m`) so
+  cold stack startup (database init, migrations, initial evaluation, and first
+  VictoriaMetrics scrape) clears before firing. `wcrs-monitor-eval-failed` also
+  gates on `wcrs_monitor_evaluations_total > 0` so pre-evaluation metric
+  initialization (`0.0`) never registers as a failure.
+- **Insufficient traffic vs failure**: when a read-only evaluation succeeds with
+  zero or fewer than `MONITOR_MIN_SAMPLES` submissions, `wcrs_monitor_window_ready`
+  stays `0` (`empty` or `collecting`), `wcrs_monitor_evaluation_status` stays `1`,
+  and `wcrs_monitor_last_success_timestamp_seconds` refreshes every interval, so
+  neither monitor health alert fires.
+- **Failure isolation and recovery**: `wcrs-monitor-eval-failed` uses
+  `noDataState: OK` so a stopped monitor container triggers only
+  `wcrs-monitor-stale-or-missing`. Live scoring on `api` remains unaffected in
+  both failure modes, and alerts automatically return to `Normal` once database
+  reads succeed or the `monitor` container restarts and completes a healthy
+  evaluation.
+
+## Drift alerts
+
+Grafana provisions sustained drift rules on startup from
+[drift-alerts.yaml](../docker/grafana/provisioning/alerting/drift-alerts.yaml)
+(`folder: WCRS`, evaluation interval `10s`, `victoriametrics` datasource):
+
+| Rule UID | Severity | Condition | `for` | `noDataState` |
+| --- | --- | --- | --- | --- |
+| `wcrs-drift-feature-sustained` | Warning | `wcrs_monitor_drifted_features_share >= 0.4` or `max(wcrs_monitor_feature_psi) >= max(wcrs_monitor_psi_high_threshold)` (`0.25` default, `or` union per ready deployment) | `1m` | `OK` |
+| `wcrs-drift-prediction-sustained` | Warning | `abs(wcrs_monitor_prediction_high_risk_share_change_pp) >= 10` (with `wcrs_monitor_prediction_baseline_available == 1`) | `1m` | `OK` |
+
+- **Ready, successful, fresh window gating**: every drift query multiplies by
+  `wcrs_monitor_window_ready == 1` (matched per `(deployment_id, model_version)`),
+  `max(wcrs_monitor_evaluation_status) == 1`, and freshness
+  `(time() - max(wcrs_monitor_last_success_timestamp_seconds)) <= (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)`.
+  `noDataState: OK` guarantees `empty`, `collecting`, failed, stale, or
+  baseline-unavailable windows never fire drift alerts.
+- **Persistence (`for: 1m`)**: conditions must hold across 6 consecutive `10s`
+  Grafana evaluations (12 monitor cycles at a `5s` local interval) before
+  firing.
+- **KS diagnosis**: when either drift alert fires, open
+  [drift-overview.json](../docker/grafana/dashboards/drift-overview.json)
+  (`wcrs-drift-overview`) and inspect per-feature PSI (`wcrs_monitor_feature_psi`),
+  two-sample KS statistic (`wcrs_monitor_feature_ks_statistic`), and KS p-value
+  (`wcrs_monitor_feature_ks_pvalue`) across `requested_amount`, `employees`,
+  `annual_revenue`, `revenue_per_employee`, and `requested_to_revenue` to
+  isolate which input distributions shifted (`p < 0.05`) versus unshifted
+  features or small-sample noise.
+
+### Local verification run evidence
+
+Measured in an isolated local Compose stack (`MONITOR_INTERVAL_SECONDS=5`,
+`MONITOR_WINDOW_HOURS=0.025` [`90s`], `MONITOR_MIN_SAMPLES=30`, traffic rate
+`4 req/s`, `seed=42`, `shift_factor=2.5`, `retry_rate=0.1`) using
+[operations](operations.md#localhost-drift-alert-verification-exercise):
+
+| Phase | Observations | Drifted Share | Feature PSI Range | KS Stat / p-value Highlights | High-Risk Change (pp) | Alert Transitions |
+| --- | --- | --- | --- | --- | --- | --- |
+| Startup / Empty | `0` (`empty`) | `—` | `—` | `—` | `—` | Both `Normal` (`NoData`) |
+| Collecting (`15` req) | `15` (`collecting`) | `—` | `—` | `—` | `—` | Both `Normal` after 3 monitor cycles |
+| Baseline ramp-up | `61`–`101` (`ready`) | `0.6` | `0.0126`–`0.2210` | `p >= 0.2260` (no true shift) | `0.00 pp` | Feature alert `Pending` ~20s, cleared without firing |
+| Baseline steady (`100s`) | `182`–`360` (`ready`) | `0.0` | `0.0168`–`0.0441` | `KS <= 0.0601`, `p >= 0.8351` | `0.00 pp` | **0 false alarms** |
+| Shifted (`140s`, `2.5x`) | `359`–`360` (`ready`) | `0.4` | `requested_amount: 1.2106`, `requested_to_revenue: 3.4882`; others `<= 0.0399` | Shifted `KS=0.4283`/`0.7417` (`p=0.0`); others `p >= 0.9677` | `+57.50 pp` (`57.5%` live vs `0.0%` baseline) | Both **fired at +120s** (incl. VM `30s` latency offset + `1m` `for`) |
+| Recovery (`160s`, `1.0x`) | `360` (`ready`) | `0.0` | `0.0129`–`0.0285` | `KS <= 0.0745`, `p >= 0.6016` | `0.00 pp` | Feature cleared at **+110s**; Prediction cleared at **+121s** |
+
+### Threshold and duration review notes
+
+All initial thresholds remain unchanged, **subject to review** against production
+traffic before adjusting provisioned rules:
+
+- **Keep `MONITOR_MIN_SAMPLES >= 200` in production**: during the local baseline
+  ramp-up (`61`–`101` samples), small-sample bin variance pushed
+  `drifted_features_share` to `0.6`, whereas `182`–`360` samples stabilized all
+  five PSIs below `0.045` (`share=0.0`).
+- **Keep initial PSI/prediction thresholds (`0.10`/`0.25`, `0.4` share, `10 pp`)**:
+  steady-state baseline produced `0` false alarms and a `2.5x` `requested_amount`
+  shift produced decisive separation (`+57.50 pp`, `0.4` share, PSI `> 1.2`).
+- **Production `for:` duration**: `1m` prevented small-sample false alarms
+  locally; at production `MONITOR_INTERVAL_SECONDS=900` (`15m`), consider
+  increasing `for:` to `30m` (two evaluation cycles) after reviewing live cadence.

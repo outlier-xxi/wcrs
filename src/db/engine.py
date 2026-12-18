@@ -2,10 +2,10 @@
 
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from src.common.settings import Settings
+from src.common.settings import DatabaseSettings
 
 
-def create_db_engine(settings: Settings) -> AsyncEngine:
+def create_db_engine(settings: DatabaseSettings) -> AsyncEngine:
     """Create an async SQLAlchemy engine configured from runtime settings."""
     statement_timeout_ms = max(1, round(settings.db_statement_timeout * 1000))
     return create_async_engine(

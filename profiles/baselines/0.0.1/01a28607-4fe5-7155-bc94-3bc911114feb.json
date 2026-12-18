@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0",
+  "model_version": "01a28607-4fe5-7155-bc94-3bc911114feb",
+  "dataset_version": "0.0.1",
+  "dataset_row_count": 139,
+  "dataset_sha256": "e45e500c04097343309c0cffc113b7f8406e4d12c3ee29bfd1c2f888c39e7f40",
+  "implementation": "src.scoring.heuristic.HeuristicRiskModel",
+  "code_version": "b096312b22570259027a8ee147d312bffec8d7ca",
+  "params_sha256": "e6c6a2dc274831f09813a9a0e9764e82f1bf10f6da9d5c1b7ea047fa0298de87",
+  "high_risk_count": 0,
+  "high_risk_share": 0.0,
+  "baseline_sha256": "d627346f2d228879543bdfd00b8534a324fb58d3134dc4ff81897f9243961a07"
+}

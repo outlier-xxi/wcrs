@@ -21,6 +21,7 @@ class PostgresTestSettings(Settings):
 
     postgres_password: SecretStr
     migrator_password: SecretStr
+    monitor_password: SecretStr | None = None
 
 
 async def run_database_ddl(url: sa.URL, ddl: sa.DDL) -> None:
@@ -118,3 +119,75 @@ def isolated_postgres_database(
     """Provide an application-role URL to a newly migrated database."""
     run_postgres_migration("upgrade", "head")
     return postgres_database_url
+
+
+@pytest.fixture
+def monitor_role_password(
+    postgres_test_settings: PostgresTestSettings,
+) -> Iterator[str]:
+    """Ensure wcrs_monitor exists for the test and clean up if created transiently."""
+    admin_url = postgres_test_settings.database_url.set(
+        database="postgres",
+        username="postgres",
+        password=postgres_test_settings.postgres_password.get_secret_value(),
+    )
+
+    async def role_exists() -> bool:
+        engine = create_async_engine(admin_url)
+        try:
+            async with engine.connect() as conn:
+                pg_roles = sa.table(
+                    "pg_roles", sa.column("rolname", sa.Text()), schema="pg_catalog"
+                )
+                return bool(
+                    await conn.scalar(
+                        sa.select(sa.literal(True))
+                        .select_from(pg_roles)
+                        .where(pg_roles.c.rolname == "wcrs_monitor")
+                    )
+                )
+        finally:
+            await engine.dispose()
+
+    created_role = False
+    if asyncio.run(role_exists()):
+        configured_password = (
+            postgres_test_settings.monitor_password.get_secret_value()
+            if postgres_test_settings.monitor_password is not None
+            else ""
+        )
+        if not configured_password:
+            pytest.skip("wcrs_monitor already exists without MONITOR_PASSWORD in env or .env")
+        password = configured_password
+    else:
+        password = f"mon_{uuid4().hex}"
+        asyncio.run(
+            run_database_ddl(
+                admin_url,
+                sa.DDL(f"CREATE ROLE wcrs_monitor LOGIN PASSWORD '{password}'"),
+            )
+        )
+        created_role = True
+
+    try:
+        yield password
+    finally:
+        if created_role:
+            asyncio.run(
+                run_database_ddl(admin_url, sa.DDL("DROP ROLE IF EXISTS wcrs_monitor"))
+            )
+
+
+@pytest.fixture
+def isolated_monitor_database(
+    monitor_role_password: str,
+    postgres_database_url: sa.URL,
+    run_postgres_migration: Callable[[str, str], None],
+) -> tuple[sa.URL, sa.URL]:
+    """Provide (app_url, monitor_url) for a freshly migrated database with wcrs_monitor."""
+    run_postgres_migration("upgrade", "head")
+    monitor_url = postgres_database_url.set(
+        username="wcrs_monitor",
+        password=monitor_role_password,
+    )
+    return postgres_database_url, monitor_url

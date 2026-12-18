@@ -6,6 +6,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
       MIGRATOR_PASSWORD: ${MIGRATOR_PASSWORD:?Set MIGRATOR_PASSWORD}
       APP_PASSWORD: ${APP_PASSWORD:?Set APP_PASSWORD}
+      MONITOR_PASSWORD: ${MONITOR_PASSWORD:?Set MONITOR_PASSWORD}
     volumes:
       - pgdata:/var/lib/postgresql
       - ./docker/roles.sql:/docker-entrypoint-initdb.d/roles.sql:ro
@@ -66,6 +67,54 @@ services:
         max-buffer-size: "4m"
         tag: "wcrs.api"
     command: uv run granian --interface asgi --host 0.0.0.0 --port 8000 --workers 1 --factory --no-access-log src.api.app:create_app
+  monitor:
+    build: .
+    environment:
+      DB_HOST: db
+      DB_USER: wcrs_monitor
+      DB_PASSWORD: ${MONITOR_PASSWORD}
+      MONITOR_HOST: 0.0.0.0
+      MONITOR_PORT: "8001"
+      MONITOR_INTERVAL_SECONDS: ${MONITOR_INTERVAL_SECONDS:-900}
+      MONITOR_WINDOW_HOURS: ${MONITOR_WINDOW_HOURS:-24}
+      MONITOR_MIN_SAMPLES: ${MONITOR_MIN_SAMPLES:-200}
+      MONITOR_PSI_WARNING_THRESHOLD: ${MONITOR_PSI_WARNING_THRESHOLD:-0.10}
+      MONITOR_PSI_HIGH_THRESHOLD: ${MONITOR_PSI_HIGH_THRESHOLD:-0.25}
+      MONITOR_PROFILES_DIR: /profiles
+      ENVIRONMENT: ${ENVIRONMENT:-local}
+      BUILD_VERSION: ${BUILD_VERSION:-0.1.0}
+    volumes:
+      - ./profiles:/profiles:ro
+    ports:
+      - "127.0.0.1:${MONITOR_PORT:-8001}:8001"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    stop_grace_period: 15s
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "/app/.venv/bin/python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health/live', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    logging:
+      driver: fluentd
+      options:
+        fluentd-address: "127.0.0.1:${FLUENTBIT_PORT:-24224}"
+        fluentd-async: "true"
+        fluentd-retry-wait: "1s"
+        fluentd-buffer-limit: "4194304"
+        fluentd-sub-second-precision: "true"
+        mode: "non-blocking"
+        max-buffer-size: "4m"
+        tag: "wcrs.monitor"
+    command: uv run granian --interface asgi --host 0.0.0.0 --port 8001 --workers 1 --factory --no-access-log src.monitoring.app:create_monitor_app
   victoriametrics:
     image: victoriametrics/victoria-metrics:v1.145.0
     command:

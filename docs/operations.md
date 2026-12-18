@@ -18,6 +18,18 @@ Configure the process via environment variables or an ignored `.env` file
   tables (`regions`, `sectors`), `SELECT`/`INSERT`/`UPDATE` on `companies`, and
   append-only `SELECT`/`INSERT` on `company_details`, `scoring_submissions`,
   `scoring_results`, `models`, `model_versions`, and `model_deployments`.
+- **Drift monitor (`wcrs_monitor`)**: read-only role with `SELECT` on
+  `models`, `model_versions`, `model_deployments`, `company_details`,
+  `scoring_submissions`, and `scoring_results`. Runs in a separate long-lived
+  container (`src.monitoring.app:create_monitor_app`) configured by
+  `MONITOR_INTERVAL_SECONDS` (`900` s default), `MONITOR_WINDOW_HOURS` (`24` h
+  default), `MONITOR_MIN_SAMPLES` (`200` observations default), and
+  `MONITOR_PROFILES_DIR` (`./profiles` mounted read-only as `/profiles` in
+  Compose). Build new immutable dataset profiles offline with
+  `uv run python -m src.monitoring.profiles --dataset-dir <dir> --output-dir profiles`,
+  and build immutable per-`(model_version, dataset_version)` prediction
+  baselines under `profiles/baselines/` with
+  `uv run python -m src.monitoring.baselines --dataset-dir <dir> --output-dir profiles --model-version-file <file>`.
 
 ## Validation rules
 
@@ -105,9 +117,15 @@ VictoriaLogs expressions. Initial thresholds pending production calibration:
 - **Critical**: no ready instance for `1m` (`/health/ready` fails or `up == 0`),
   or no usable active deployment (`absent(wcrs_active_model_info == 1)`).
 - **High**: any failed scoring with `fast_review_required=true`
-  (`service:wcrs-api _msg:scoring_failed fast_review_required:true`), or >1%
-  failed attempts over `5m` with at least `100` attempts.
-- **Warning**: HTTP p95 latency > `500 ms` over `5m`.
+  (`service:wcrs-api _msg:scoring_failed fast_review_required:true`), >1%
+  failed attempts over `5m` with at least `100` attempts, or provisioned drift
+  monitor health alerts (`wcrs-monitor-eval-failed`,
+  `wcrs-monitor-stale-or-missing`; see
+  [monitor health alerts](observability.md#monitor-health-alerts)).
+- **Warning**: HTTP p95 latency > `500 ms` over `5m`, or provisioned sustained
+  drift alerts (`wcrs-drift-feature-sustained` and
+  `wcrs-drift-prediction-sustained` with `for: 1m`; see
+  [drift alerts](observability.md#drift-alerts)).
 
 ## AWS deployment mapping
 
@@ -115,16 +133,22 @@ VictoriaLogs expressions. Initial thresholds pending production calibration:
 flowchart LR
     ALB["Internal ALB / API Gateway"] --> ECS["Amazon ECS on Fargate (wcrs-api)"]
     ECS --> RDS["Amazon RDS for PostgreSQL 18"]
+    MON["Amazon ECS on Fargate (wcrs-monitor)"] -->|"read-only"| RDS
+    S3["Amazon S3 (reference profiles & baselines)"] --> MON
     ADOT["ADOT Collector"] -->|"/metrics"| ECS
+    ADOT -->|"/metrics"| MON
     ADOT --> AMP["Amazon Managed Service for Prometheus"]
     ECS -->|"stdout JSON"| FL["FireLens + Fluent Bit"] --> CW["Amazon CloudWatch Logs"]
+    MON -->|"stdout JSON"| FL
     AMP --> AMG["Amazon Managed Grafana"]
     CW --> AMG
 ```
 
 | Component | Local Docker Compose | AWS deployment target |
 | --- | --- | --- |
-| Service | `api` container (Granian + FastAPI) | Amazon ECS on Fargate |
+| Service | `api` container (Granian + FastAPI) | Amazon ECS on Fargate (`wcrs-api`) |
+| Drift monitor | `monitor` container (Granian + FastAPI, read-only role) | Separate Amazon ECS on Fargate service (`wcrs-monitor`) |
+| Reference profiles & baselines | `./profiles` mounted read-only (`/profiles`) | Amazon S3 versioned bucket/prefix (`profiles/` & `profiles/baselines/`) |
 | Database | PostgreSQL 18 (`db`) | Amazon RDS for PostgreSQL |
 | Metrics | VictoriaMetrics scrapes `/metrics` | ADOT scrapes `/metrics` and writes to Amazon Managed Service for Prometheus |
 | Logs | Fluent Bit forwards JSON logs to VictoriaLogs | FireLens with Fluent Bit routes JSON stdout logs to CloudWatch Logs |
@@ -146,10 +170,86 @@ flowchart LR
 - **Log hygiene**: structured JSON logs omit request payloads, Tax IDs, company
   names, financial figures, credentials, and raw tracebacks.
 
+## Local traffic simulation
+
+Starting Docker Compose generates no synthetic Scoring submissions. Once the
+local stack is healthy (`/health/ready`), operators can opt in to a bounded,
+reproducible simulation with [traffic.py](../src/monitoring/traffic.py):
+
+```bash
+uv run python -m src.monitoring.traffic \
+  --base-url "http://127.0.0.1:${API_PORT:-8000}" \
+  --phase all \
+  --rate 2 \
+  --duration 30 \
+  --seed 42 \
+  --shift-factor 2.5 \
+  --retry-rate 0.1
+```
+
+- **Phases and scaling**: `--phase all` runs `baseline`, `shifted`, and
+  `recovery` in sequence across `--duration` using the same Company mix from
+  `data/dataset/0.0.1/dataset.jsonl` (override with `--dataset-path` or run a
+  single phase with `--phase baseline|shifted|recovery`). `baseline` and
+  `recovery` preserve each Application's `source_system` and original
+  `requested_amount`; `shifted` multiplies `requested_amount` by
+  `--shift-factor`.
+- **Reproducibility and idempotency**: repeating `--seed` reproduces the
+  sampled sequence and retry pattern while generating a unique
+  `external_application_id` and fresh UUIDv7 `Idempotency-Key` per new
+  submission. Retries reuse the original payload and key (`200 OK` replay) and
+  never create duplicate successes.
+- **Stopping and summaries**: the run stops automatically after `--duration` or
+  immediately on `Ctrl+C` (`SIGINT`) / `SIGTERM` after the in-flight request,
+  emitting `traffic_phase_summary` JSON records (`successes`, `replays`,
+  `errors`, `high_risk_count`, `high_risk_share`) without financial inputs.
+
+### Localhost drift alert verification exercise
+
+Use an isolated Compose stack with short monitor windows to verify collecting,
+baseline, shifted firing, and recovery clearing behavior end-to-end without
+affecting any shared environment:
+
+1. **Start Compose with short monitor settings** (ensure `MONITOR_PASSWORD` is
+   set and use a dedicated project name and non-conflicting ports when needed):
+
+   ```bash
+   COMPOSE_PROJECT_NAME=verify-drift COMPOSE_FILE=compose.yaml \
+   MONITOR_INTERVAL_SECONDS=5 MONITOR_WINDOW_HOURS=0.025 MONITOR_MIN_SAMPLES=30 \
+   docker compose up -d --build
+   ```
+
+2. **Check API and monitor availability** before generating any traffic:
+   confirm `GET /health/ready` returns `200` on `api` and `monitor`, and
+   `monitor` `/metrics` shows `wcrs_monitor_window_observations == 0`,
+   `wcrs_monitor_window_state{state="empty"} == 1`, and no automatic traffic.
+   Confirm `wcrs-drift-feature-sustained` and `wcrs-drift-prediction-sustained`
+   are `Normal` in Grafana.
+3. **Verify collecting-window guard** (`< 30` observations): run `15` baseline
+   submissions (`--phase baseline --rate 3 --duration 5 --seed 42 --dataset-path data/dataset/0.0.1/dataset.jsonl`),
+   wait `15s` (3 monitor cycles), and confirm `wcrs_monitor_window_ready == 0`,
+   `wcrs_monitor_window_state{state="collecting"} == 1`, and neither drift alert
+   triggers.
+4. **Run baseline traffic** (`--phase baseline --rate 4 --duration 100 --seed 42`)
+   across ready windows (`182`–`360` samples) and verify steady-state PSI
+   remains `< 0.05` (`share=0.0`), high-risk share change is `0.00 pp`, and no
+   false alarms fire.
+5. **Run shifted traffic** (`--phase shifted --rate 4 --duration 140 --seed 42 --shift-factor 2.5`)
+   until `wcrs-drift-feature-sustained` and `wcrs-drift-prediction-sustained`
+   both enter `Alerting` (`~120s`, accounting for `for: 1m` plus VictoriaMetrics
+   `30s` query latency offset). Open `wcrs-drift-overview` and use per-feature
+   PSI and KS statistic/p-value panels to confirm only `requested_amount` and
+   `requested_to_revenue` shifted (`p < 0.05`).
+6. **Run recovery traffic** (`--phase recovery --rate 4 --duration 160 --seed 42`)
+   until shifted observations leave the `90s` window and both alerts return to
+   `Normal` (`~110`–`121s`), then tear down the isolated stack with
+   `docker compose down -v`.
+
+See [drift alerts](observability.md#drift-alerts) for recorded run metrics and
+threshold review notes.
+
 ## Out of scope and deferred work
 
-- **Drift monitoring**: feature drift and prediction distribution change alerts
-  are deferred to a future drift monitoring specification.
 - **Automation and notifications**: automatic rollout/canary controllers and
   alert notification infrastructure (SNS, PagerDuty, Slack) are outside this
   delivery.
