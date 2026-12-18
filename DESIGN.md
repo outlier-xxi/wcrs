@@ -1,5 +1,7 @@
 # Working Capital Risk Scoring
 
+See the [service architecture](docs/architecture.md) for the system overview and live scoring sequence.
+
 - FastAPI returns a risk label for each assessment. Risk score is supported but not used right now.
 - The lending system owns applications and lending decisions, out of the solution scope. We suggest that `external_application_id` is uniq in the lending system.
 - Model registry and model deployment versioning are implemented in PG.
