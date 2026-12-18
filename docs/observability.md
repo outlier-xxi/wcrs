@@ -111,3 +111,64 @@ Grafana provisions monitor health rules on startup from
   both failure modes, and alerts automatically return to `Normal` once database
   reads succeed or the `monitor` container restarts and completes a healthy
   evaluation.
+
+## Drift alerts
+
+Grafana provisions sustained drift rules on startup from
+[drift-alerts.yaml](../docker/grafana/provisioning/alerting/drift-alerts.yaml)
+(`folder: WCRS`, evaluation interval `10s`, `victoriametrics` datasource):
+
+| Rule UID | Severity | Condition | `for` | `noDataState` |
+| --- | --- | --- | --- | --- |
+| `wcrs-drift-feature-sustained` | Warning | `wcrs_monitor_drifted_features_share >= 0.4` or `max(wcrs_monitor_feature_psi) >= 0.25` (per ready deployment) | `1m` | `OK` |
+| `wcrs-drift-prediction-sustained` | Warning | `abs(wcrs_monitor_prediction_high_risk_share_change_pp) >= 10` (with `wcrs_monitor_prediction_baseline_available == 1`) | `1m` | `OK` |
+
+- **Ready, successful, fresh window gating**: every drift query multiplies by
+  `wcrs_monitor_window_ready == 1` (matched per `(deployment_id, model_version)`),
+  `max(wcrs_monitor_evaluation_status) == 1`, and freshness
+  `(time() - max(wcrs_monitor_last_success_timestamp_seconds)) <= (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)`.
+  `noDataState: OK` guarantees `empty`, `collecting`, failed, stale, or
+  baseline-unavailable windows never fire drift alerts.
+- **Persistence (`for: 1m`)**: conditions must hold across 6 consecutive `10s`
+  Grafana evaluations (12 monitor cycles at a `5s` local interval) before
+  firing.
+- **KS diagnosis**: when either drift alert fires, open
+  [drift-overview.json](../docker/grafana/dashboards/drift-overview.json)
+  (`wcrs-drift-overview`) and inspect per-feature PSI (`wcrs_monitor_feature_psi`),
+  two-sample KS statistic (`wcrs_monitor_feature_ks_statistic`), and KS p-value
+  (`wcrs_monitor_feature_ks_pvalue`) across `requested_amount`, `employees`,
+  `annual_revenue`, `revenue_per_employee`, and `requested_to_revenue` to
+  isolate which input distributions shifted (`p < 0.05`) versus unshifted
+  features or small-sample noise.
+
+### Local verification run evidence
+
+Measured in an isolated local Compose stack (`MONITOR_INTERVAL_SECONDS=5`,
+`MONITOR_WINDOW_HOURS=0.025` [`90s`], `MONITOR_MIN_SAMPLES=30`, traffic rate
+`4 req/s`, `seed=42`, `shift_factor=2.5`, `retry_rate=0.1`) using
+[operations](operations.md#localhost-drift-alert-verification-exercise):
+
+| Phase | Observations | Drifted Share | Feature PSI Range | KS Stat / p-value Highlights | High-Risk Change (pp) | Alert Transitions |
+| --- | --- | --- | --- | --- | --- | --- |
+| Startup / Empty | `0` (`empty`) | `—` | `—` | `—` | `—` | Both `Normal` (`NoData`) |
+| Collecting (`15` req) | `15` (`collecting`) | `—` | `—` | `—` | `—` | Both `Normal` after 3 monitor cycles |
+| Baseline ramp-up | `61`–`101` (`ready`) | `0.6` | `0.0126`–`0.2210` | `p >= 0.2260` (no true shift) | `0.00 pp` | Feature alert `Pending` ~20s, cleared without firing |
+| Baseline steady (`100s`) | `182`–`360` (`ready`) | `0.0` | `0.0168`–`0.0441` | `KS <= 0.0601`, `p >= 0.8351` | `0.00 pp` | **0 false alarms** |
+| Shifted (`140s`, `2.5x`) | `359`–`360` (`ready`) | `0.4` | `requested_amount: 1.2106`, `requested_to_revenue: 3.4882`; others `<= 0.0399` | Shifted `KS=0.4283`/`0.7417` (`p=0.0`); others `p >= 0.9677` | `+57.50 pp` (`57.5%` live vs `0.0%` baseline) | Both **fired at +120s** (incl. VM `30s` latency offset + `1m` `for`) |
+| Recovery (`160s`, `1.0x`) | `360` (`ready`) | `0.0` | `0.0129`–`0.0285` | `KS <= 0.0745`, `p >= 0.6016` | `0.00 pp` | Feature cleared at **+110s**; Prediction cleared at **+121s** |
+
+### Threshold and duration review notes
+
+All initial thresholds remain unchanged, **subject to review** against production
+traffic before adjusting provisioned rules:
+
+- **Keep `MONITOR_MIN_SAMPLES >= 200` in production**: during the local baseline
+  ramp-up (`61`–`101` samples), small-sample bin variance pushed
+  `drifted_features_share` to `0.6`, whereas `182`–`360` samples stabilized all
+  five PSIs below `0.045` (`share=0.0`).
+- **Keep initial PSI/prediction thresholds (`0.10`/`0.25`, `0.4` share, `10 pp`)**:
+  steady-state baseline produced `0` false alarms and a `2.5x` `requested_amount`
+  shift produced decisive separation (`+57.50 pp`, `0.4` share, PSI `> 1.2`).
+- **Production `for:` duration**: `1m` prevented small-sample false alarms
+  locally; at production `MONITOR_INTERVAL_SECONDS=900` (`15m`), consider
+  increasing `for:` to `30m` (two evaluation cycles) after reviewing live cadence.

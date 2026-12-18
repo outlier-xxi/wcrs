@@ -18,6 +18,9 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from src.api.app import create_app
 from src.common.settings import MonitorSettings, Settings
 from src.monitoring.app import create_monitor_app, evaluate_once
+from src.monitoring.drift import DriftedFeatureShareMetric, FeatureDriftMetric
+from src.monitoring.metrics import MonitorMetrics
+from src.monitoring.predictions import PredictionDriftMetric
 from src.monitoring.readiness import (
     DeploymentReadiness,
     ReadinessSnapshot,
@@ -28,6 +31,7 @@ from tests.conftest import PostgresTestSettings
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ALERTING_DIR = REPO_ROOT / "docker/grafana/provisioning/alerting"
 MONITOR_HEALTH_ALERTS_YAML = ALERTING_DIR / "monitor-health.yaml"
+DRIFT_ALERTS_YAML = ALERTING_DIR / "drift-alerts.yaml"
 
 
 def _parse_scalar(raw: str) -> object:
@@ -524,3 +528,444 @@ def test_observability_docs_cover_monitor_health_alerts() -> None:
     assert "2 * wcrs_monitor_evaluation_interval_seconds + 30" in content
     assert "1m" in content
     assert "/home/" not in content
+
+
+def _feature_drift_alert_signal(
+    metrics: dict[str, list[tuple[dict[str, str], float]]],
+    *,
+    deployment_id: str,
+    model_version: str,
+    dataset_version: str,
+    now_ts: float,
+) -> float:
+    """Evaluate the provisioned feature-drift PromQL gating against parsed metrics."""
+    eval_status = _sample_value(metrics, "wcrs_monitor_evaluation_status")
+    last_success = _sample_value(metrics, "wcrs_monitor_last_success_timestamp_seconds")
+    interval = _sample_value(metrics, "wcrs_monitor_evaluation_interval_seconds")
+    ready = _sample_value(
+        metrics,
+        "wcrs_monitor_window_ready",
+        deployment_id=deployment_id,
+        model_version=model_version,
+    )
+    share = _sample_value(
+        metrics,
+        "wcrs_monitor_drifted_features_share",
+        deployment_id=deployment_id,
+        model_version=model_version,
+        dataset_version=dataset_version,
+    )
+    psi_values = [
+        value
+        for labels, value in metrics.get("wcrs_monitor_feature_psi", [])
+        if labels.get("deployment_id") == deployment_id
+        and labels.get("model_version") == model_version
+        and labels.get("dataset_version") == dataset_version
+    ]
+    if share is None or not psi_values:
+        # Matches noDataState: OK when ready-window drift series are absent.
+        return 0.0
+    if eval_status != 1.0 or ready != 1.0 or last_success is None or interval is None:
+        return 0.0
+    if (now_ts - last_success) > (2.0 * interval + 30.0):
+        return 0.0
+    drifted = (share >= 0.4) or (max(psi_values) >= 0.25)
+    return 1.0 if drifted else 0.0
+
+
+def _prediction_drift_alert_signal(
+    metrics: dict[str, list[tuple[dict[str, str], float]]],
+    *,
+    deployment_id: str,
+    model_version: str,
+    dataset_version: str,
+    now_ts: float,
+) -> float:
+    """Evaluate the provisioned prediction-drift PromQL gating against parsed metrics."""
+    eval_status = _sample_value(metrics, "wcrs_monitor_evaluation_status")
+    last_success = _sample_value(metrics, "wcrs_monitor_last_success_timestamp_seconds")
+    interval = _sample_value(metrics, "wcrs_monitor_evaluation_interval_seconds")
+    ready = _sample_value(
+        metrics,
+        "wcrs_monitor_window_ready",
+        deployment_id=deployment_id,
+        model_version=model_version,
+    )
+    baseline_avail = _sample_value(
+        metrics,
+        "wcrs_monitor_prediction_baseline_available",
+        deployment_id=deployment_id,
+        model_version=model_version,
+        dataset_version=dataset_version,
+    )
+    change_pp = _sample_value(
+        metrics,
+        "wcrs_monitor_prediction_high_risk_share_change_pp",
+        deployment_id=deployment_id,
+        model_version=model_version,
+        dataset_version=dataset_version,
+    )
+    if change_pp is None or baseline_avail is None:
+        # Matches noDataState: OK when prediction drift series are absent.
+        return 0.0
+    if (
+        eval_status != 1.0
+        or ready != 1.0
+        or baseline_avail != 1.0
+        or last_success is None
+        or interval is None
+    ):
+        return 0.0
+    if (now_ts - last_success) > (2.0 * interval + 30.0):
+        return 0.0
+    return 1.0 if abs(change_pp) >= 10.0 else 0.0
+
+
+def test_drift_alerts_ignore_collecting_failed_stale_and_unavailable_windows() -> None:
+    """Ensure collecting, failed, stale, and missing-baseline windows never trigger drift."""
+    dep_id = uuid7()
+    ver_id = uuid7()
+    dep_str = str(dep_id)
+    ver_str = str(ver_id)
+    now = datetime.now(UTC)
+
+    metrics = MonitorMetrics()
+    metrics.configure(min_samples=30, window_seconds=90.0, interval_seconds=5.0)
+
+    # 1. Collecting window (window_ready == 0): no drift gauges emitted -> 0.0.
+    collecting = ReadinessSnapshot(
+        evaluated_at=now,
+        window_start=now - timedelta(seconds=90),
+        min_samples=30,
+        deployments=(
+            DeploymentReadiness(
+                deployment_id=dep_id,
+                model_version=ver_id,
+                observation_count=15,
+                min_samples=30,
+                state=ReadinessState.COLLECTING,
+                is_ready=False,
+                is_active=True,
+                training_dataset_version="0.0.1",
+            ),
+        ),
+    )
+    metrics.record_success(collecting, succeeded_at=1_700_000_000.0, duration_seconds=0.01)
+    parsed_collecting = _parse_metrics(metrics.render_latest().decode())
+    assert (
+        _feature_drift_alert_signal(
+            parsed_collecting,
+            deployment_id=dep_str,
+            model_version=ver_str,
+            dataset_version="0.0.1",
+            now_ts=1_700_000_002.0,
+        )
+        == 0.0
+    )
+    assert (
+        _prediction_drift_alert_signal(
+            parsed_collecting,
+            deployment_id=dep_str,
+            model_version=ver_str,
+            dataset_version="0.0.1",
+            now_ts=1_700_000_002.0,
+        )
+        == 0.0
+    )
+
+    # 2. Ready window with baseline unavailable: feature drift can fire, prediction drift cannot.
+    ready = ReadinessSnapshot(
+        evaluated_at=now,
+        window_start=now - timedelta(seconds=90),
+        min_samples=30,
+        deployments=(
+            DeploymentReadiness(
+                deployment_id=dep_id,
+                model_version=ver_id,
+                observation_count=45,
+                min_samples=30,
+                state=ReadinessState.READY,
+                is_ready=True,
+                is_active=True,
+                training_dataset_version="0.0.1",
+            ),
+        ),
+    )
+    drifted_features = (
+        FeatureDriftMetric(dep_id, ver_id, "0.0.1", "requested_amount", 0.52, 0.35, 0.001),
+        FeatureDriftMetric(dep_id, ver_id, "0.0.1", "employees", 0.03, 0.05, 0.9),
+        FeatureDriftMetric(dep_id, ver_id, "0.0.1", "annual_revenue", 0.04, 0.06, 0.8),
+        FeatureDriftMetric(dep_id, ver_id, "0.0.1", "revenue_per_employee", 0.02, 0.04, 0.95),
+        FeatureDriftMetric(dep_id, ver_id, "0.0.1", "requested_to_revenue", 0.48, 0.31, 0.002),
+    )
+    drifted_share = (DriftedFeatureShareMetric(dep_id, ver_id, "0.0.1", 0.4),)
+    metrics.record_success(
+        ready,
+        succeeded_at=1_700_000_010.0,
+        duration_seconds=0.01,
+        feature_metrics=drifted_features,
+        drifted_feature_shares=drifted_share,
+        prediction_metrics=(
+            PredictionDriftMetric(
+                deployment_id=dep_id,
+                model_version=ver_id,
+                dataset_version="0.0.1",
+                observation_count=45,
+                high_risk_count=20,
+                live_high_risk_share=20 / 45,
+                baseline_available=False,
+            ),
+        ),
+    )
+    parsed_no_base = _parse_metrics(metrics.render_latest().decode())
+    assert (
+        _feature_drift_alert_signal(
+            parsed_no_base,
+            deployment_id=dep_str,
+            model_version=ver_str,
+            dataset_version="0.0.1",
+            now_ts=1_700_000_015.0,
+        )
+        == 1.0
+    )
+    assert (
+        _prediction_drift_alert_signal(
+            parsed_no_base,
+            deployment_id=dep_str,
+            model_version=ver_str,
+            dataset_version="0.0.1",
+            now_ts=1_700_000_015.0,
+        )
+        == 0.0
+    )
+
+    # 3. Ready window with baseline available and drift in both features and predictions.
+    metrics.record_success(
+        ready,
+        succeeded_at=1_700_000_020.0,
+        duration_seconds=0.01,
+        feature_metrics=drifted_features,
+        drifted_feature_shares=drifted_share,
+        prediction_metrics=(
+            PredictionDriftMetric(
+                deployment_id=dep_id,
+                model_version=ver_id,
+                dataset_version="0.0.1",
+                observation_count=45,
+                high_risk_count=20,
+                live_high_risk_share=20 / 45,
+                baseline_available=True,
+                baseline_high_risk_share=0.0,
+                high_risk_share_change_pp=44.44,
+            ),
+        ),
+    )
+    parsed_drifted = _parse_metrics(metrics.render_latest().decode())
+    assert (
+        _feature_drift_alert_signal(
+            parsed_drifted,
+            deployment_id=dep_str,
+            model_version=ver_str,
+            dataset_version="0.0.1",
+            now_ts=1_700_000_025.0,
+        )
+        == 1.0
+    )
+    assert (
+        _prediction_drift_alert_signal(
+            parsed_drifted,
+            deployment_id=dep_str,
+            model_version=ver_str,
+            dataset_version="0.0.1",
+            now_ts=1_700_000_025.0,
+        )
+        == 1.0
+    )
+
+    # 4. Stale timestamp (> 2 * 5 + 30 = 40s) suppresses both drift alerts.
+    assert (
+        _feature_drift_alert_signal(
+            parsed_drifted,
+            deployment_id=dep_str,
+            model_version=ver_str,
+            dataset_version="0.0.1",
+            now_ts=1_700_000_061.0,
+        )
+        == 0.0
+    )
+    assert (
+        _prediction_drift_alert_signal(
+            parsed_drifted,
+            deployment_id=dep_str,
+            model_version=ver_str,
+            dataset_version="0.0.1",
+            now_ts=1_700_000_061.0,
+        )
+        == 0.0
+    )
+
+    # 5. Failed evaluation preserves cached drifted gauges, but evaluation_status=0 suppresses alerts.
+    metrics.record_failure(duration_seconds=0.02)
+    parsed_failed = _parse_metrics(metrics.render_latest().decode())
+    assert (
+        _feature_drift_alert_signal(
+            parsed_failed,
+            deployment_id=dep_str,
+            model_version=ver_str,
+            dataset_version="0.0.1",
+            now_ts=1_700_000_025.0,
+        )
+        == 0.0
+    )
+    assert (
+        _prediction_drift_alert_signal(
+            parsed_failed,
+            deployment_id=dep_str,
+            model_version=ver_str,
+            dataset_version="0.0.1",
+            now_ts=1_700_000_025.0,
+        )
+        == 0.0
+    )
+
+    # 6. Recovered ready window clears both drift alerts.
+    recovered_features = (
+        FeatureDriftMetric(dep_id, ver_id, "0.0.1", "requested_amount", 0.04, 0.06, 0.85),
+        FeatureDriftMetric(dep_id, ver_id, "0.0.1", "employees", 0.03, 0.05, 0.9),
+        FeatureDriftMetric(dep_id, ver_id, "0.0.1", "annual_revenue", 0.04, 0.06, 0.8),
+        FeatureDriftMetric(dep_id, ver_id, "0.0.1", "revenue_per_employee", 0.02, 0.04, 0.95),
+        FeatureDriftMetric(dep_id, ver_id, "0.0.1", "requested_to_revenue", 0.05, 0.07, 0.75),
+    )
+    metrics.record_success(
+        ready,
+        succeeded_at=1_700_000_030.0,
+        duration_seconds=0.01,
+        feature_metrics=recovered_features,
+        drifted_feature_shares=(DriftedFeatureShareMetric(dep_id, ver_id, "0.0.1", 0.0),),
+        prediction_metrics=(
+            PredictionDriftMetric(
+                deployment_id=dep_id,
+                model_version=ver_id,
+                dataset_version="0.0.1",
+                observation_count=45,
+                high_risk_count=1,
+                live_high_risk_share=1 / 45,
+                baseline_available=True,
+                baseline_high_risk_share=0.0,
+                high_risk_share_change_pp=2.22,
+            ),
+        ),
+    )
+    parsed_recovered = _parse_metrics(metrics.render_latest().decode())
+    assert (
+        _feature_drift_alert_signal(
+            parsed_recovered,
+            deployment_id=dep_str,
+            model_version=ver_str,
+            dataset_version="0.0.1",
+            now_ts=1_700_000_035.0,
+        )
+        == 0.0
+    )
+    assert (
+        _prediction_drift_alert_signal(
+            parsed_recovered,
+            deployment_id=dep_str,
+            model_version=ver_str,
+            dataset_version="0.0.1",
+            now_ts=1_700_000_035.0,
+        )
+        == 0.0
+    )
+
+
+def test_provisioned_drift_alerts_cover_feature_and_prediction_gating() -> None:
+    """Provision Grafana unified alerts for sustained feature and prediction drift."""
+    assert DRIFT_ALERTS_YAML.is_file()
+    doc = _load_yaml(DRIFT_ALERTS_YAML.read_text(encoding="utf-8"))
+    assert isinstance(doc, dict)
+    assert doc["apiVersion"] == 1
+
+    groups = doc["groups"]
+    assert isinstance(groups, list) and len(groups) == 1
+    group = groups[0]
+    assert group["orgId"] == 1
+    assert group["folder"] == "WCRS"
+    assert group["name"] == "wcrs-drift-alerts"
+    assert group["interval"] == "10s"
+
+    rules = {rule["uid"]: rule for rule in group["rules"]}
+    assert set(rules.keys()) == {
+        "wcrs-drift-feature-sustained",
+        "wcrs-drift-prediction-sustained",
+    }
+
+    feature_rule = rules["wcrs-drift-feature-sustained"]
+    assert feature_rule["noDataState"] == "OK"
+    assert feature_rule["for"] == "1m"
+    assert feature_rule["isPaused"] is False
+    assert feature_rule["dashboardUid"] == "wcrs-drift-overview"
+    feature_query = feature_rule["data"][0]
+    assert feature_query["datasourceUid"] == "victoriametrics"
+    feature_expr = feature_query["model"]["expr"]
+    assert "wcrs_monitor_drifted_features_share" in feature_expr
+    assert "0.4" in feature_expr
+    assert "wcrs_monitor_feature_psi" in feature_expr
+    assert "0.25" in feature_expr
+    assert "wcrs_monitor_window_ready" in feature_expr
+    assert "wcrs_monitor_evaluation_status" in feature_expr
+    assert "wcrs_monitor_last_success_timestamp_seconds" in feature_expr
+    assert "wcrs_monitor_evaluation_interval_seconds" in feature_expr
+    assert "2 * max(wcrs_monitor_evaluation_interval_seconds) + 30" in feature_expr
+    feature_desc = str(feature_rule["annotations"]["description"])
+    assert "ks" in feature_desc.lower()
+    assert "wcrs-drift-overview" in feature_desc
+
+    pred_rule = rules["wcrs-drift-prediction-sustained"]
+    assert pred_rule["noDataState"] == "OK"
+    assert pred_rule["for"] == "1m"
+    assert pred_rule["isPaused"] is False
+    assert pred_rule["dashboardUid"] == "wcrs-drift-overview"
+    pred_query = pred_rule["data"][0]
+    assert pred_query["datasourceUid"] == "victoriametrics"
+    pred_expr = pred_query["model"]["expr"]
+    assert "wcrs_monitor_prediction_high_risk_share_change_pp" in pred_expr
+    assert "abs(" in pred_expr
+    assert "10" in pred_expr
+    assert "wcrs_monitor_prediction_baseline_available" in pred_expr
+    assert "wcrs_monitor_window_ready" in pred_expr
+    assert "wcrs_monitor_evaluation_status" in pred_expr
+    assert "wcrs_monitor_last_success_timestamp_seconds" in pred_expr
+    assert "wcrs_monitor_evaluation_interval_seconds" in pred_expr
+    assert "2 * max(wcrs_monitor_evaluation_interval_seconds) + 30" in pred_expr
+    pred_desc = str(pred_rule["annotations"]["description"])
+    assert "ks" in pred_desc.lower()
+    assert "wcrs-drift-overview" in pred_desc
+
+
+def test_docs_cover_drift_alerts_ks_diagnosis_and_verification_exercise() -> None:
+    """Verify observability and operations docs cover drift alerts, KS diagnosis, and exercise."""
+    obs_content = (REPO_ROOT / "docs/observability.md").read_text(encoding="utf-8")
+    ops_content = (REPO_ROOT / "docs/operations.md").read_text(encoding="utf-8")
+
+    assert "## Drift alerts" in obs_content
+    assert "../docker/grafana/provisioning/alerting/drift-alerts.yaml" in obs_content
+    assert "wcrs-drift-feature-sustained" in obs_content
+    assert "wcrs-drift-prediction-sustained" in obs_content
+    assert "wcrs_monitor_drifted_features_share" in obs_content
+    assert "wcrs_monitor_feature_psi" in obs_content
+    assert "wcrs_monitor_feature_ks_statistic" in obs_content
+    assert "wcrs_monitor_feature_ks_pvalue" in obs_content
+    assert "wcrs_monitor_prediction_high_risk_share_change_pp" in obs_content
+    assert "wcrs_monitor_prediction_baseline_available" in obs_content
+    assert "subject to review" in obs_content.lower()
+    assert "/home/" not in obs_content
+
+    assert "MONITOR_INTERVAL_SECONDS=5" in ops_content
+    assert "MONITOR_WINDOW_HOURS=0.025" in ops_content
+    assert "MONITOR_MIN_SAMPLES=30" in ops_content
+    assert "data/dataset/0.0.1/dataset.jsonl" in ops_content
+    assert "collecting" in ops_content.lower()
+    assert "wcrs-drift-feature-sustained" in ops_content
+    assert "wcrs-drift-prediction-sustained" in ops_content
+    assert "/home/" not in ops_content
