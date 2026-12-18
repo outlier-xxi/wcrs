@@ -1,0 +1,155 @@
+# Operations
+
+Operational runbook for the Working Capital Risk Scoring service. See
+[build](build.md) for local setup, [observability](observability.md) for
+dashboards and queries, and the [service API spec](agents/tasks/service-api/spec.md)
+for full endpoint contracts.
+
+## Setup and runtime
+
+Run one async FastAPI worker per container via Granian (`src.api.app:create_app`
+with `--workers 1 --no-access-log`) and scale horizontally across containers.
+Configure the process via environment variables or an ignored `.env` file
+([settings.py](../src/common/settings.py)).
+
+- **Migrations (`wcrs_migrator`)**: run `uv run alembic upgrade head` via the
+  one-shot `migrate` service before starting or upgrading API replicas.
+- **Runtime (`wcrs_app`)**: least-privilege role with `SELECT` on reference
+  tables (`regions`, `sectors`), `SELECT`/`INSERT`/`UPDATE` on `companies`, and
+  append-only `SELECT`/`INSERT` on `company_details`, `scoring_submissions`,
+  `scoring_results`, `models`, `model_versions`, and `model_deployments`.
+
+## Validation rules
+
+- **Strict JSON**: unknown fields are rejected (`422 VALIDATION_ERROR`).
+- **Money and currency**: only `EUR` is accepted (`422 UNSUPPORTED_CURRENCY`).
+  Monetary fields require finite `NUMERIC(18, 2)` decimal strings (rejecting JSON
+  numbers, scientific notation, thousands separators, and >2 fractional digits);
+  `requested_amount` must be positive.
+- **Companies and snapshots**: `tax_id` is trimmed, uppercased, and checked for
+  9 alphanumeric characters (checksum deferred). `incorporation_date` cannot be in
+  the future, and `ine_community_code` / `nace_code` must exist. Snapshots require
+  UTC-aware `effective_at` and positive integer `employees`; zero or negative
+  `annual_revenue` is persisted (`source=internal`) and rejected at scoring time
+  (`422 MODEL_INPUT_INVALID`).
+- **Idempotency**: `POST /api/v1/business/scoring-submissions` requires a client
+  UUIDv7 `Idempotency-Key` scoped per `(source_system, idempotency_key)` with a
+  canonical SHA-256 request hash (`409 IDEMPOTENCY_CONFLICT` on mismatch).
+
+## Timeout budgets
+
+| Setting | Default | Scope |
+| --- | --- | --- |
+| `DB_POOL_TIMEOUT` | `1.0` s | AsyncPG pool connection acquisition |
+| `DB_STATEMENT_TIMEOUT` | `2.0` s | Per PostgreSQL statement (`statement_timeout`) |
+| `MODEL_TIMEOUT` | `2.0` s | Synchronous heuristic execution via monotonic clock |
+| `HTTP_TIMEOUT` | `5.0` s | Overall request budget taking precedence over inner budgets |
+| `MODEL_RECOVERY_INTERVAL` | `5.0` s | Background retry interval while unready |
+
+Direct synchronous heuristic execution blocks the worker event loop until
+`predict()` returns; `MODEL_TIMEOUT` discards late outputs (`503 MODEL_TIMEOUT`)
+rather than interrupting a stuck call. Revisit initial defaults after load testing.
+
+## Safe rollout across replicas
+
+```mermaid
+flowchart TD
+    R["1. POST /model-versions (active unchanged)"] --> T["2. POST /predictions (Raw prediction test)"]
+    T --> D{"New implementation or code_version?"}
+    D -->|Yes| C["3a. Roll out compatible API containers"]
+    D -->|No| A["3b. POST /model-deployments (with expected_active_deployment_id)"]
+    C --> A
+    A --> V["Verify hash, params, smoke test under advisory lock"]
+    V -->|Valid & expected matches| L["4. Append deployment; replicas resolve on next request"]
+    V -->|Conflict 409 or check fails 422| U["Active model unchanged"]
+```
+
+1. **Register and test**: `POST /api/v1/scoring/model-versions` appends an
+   immutable version without changing the Active model. Test candidates with
+   `POST /api/v1/scoring/predictions`.
+2. **Code compatibility first**: if a new version uses a new `implementation` or
+   `code_version`, roll out the compatible API container image to every serving
+   replica before activating the version.
+3. **Serialized activation**: `POST /api/v1/scoring/model-deployments` verifies
+   compatibility, parameter schema, SHA-256 `artifact_hash`, and a smoke test
+   before acquiring PostgreSQL `pg_advisory_xact_lock`, checking
+   `expected_active_deployment_id` (`409 ACTIVE_DEPLOYMENT_CHANGED` on race),
+   and appending the new deployment.
+4. **Replica resolution and rollback**: every live attempt queries PostgreSQL
+   ([deployments.py](../src/db/deployments.py)), pins the deployment until the
+   attempt finishes, and caches up to 5 verified versions per worker in an LRU
+   cache ([cache.py](../src/scoring/cache.py)). Cache hits never bypass
+   PostgreSQL during a database outage. Roll back by posting an earlier
+   `model_version` to `POST /api/v1/scoring/model-deployments`, which appends a
+   new deployment without altering historical `scoring_results` or pinned snapshots.
+
+## Recovery while unready
+
+- `/health/live` returns `200` while the Granian worker is responsive.
+- `/health/ready` checks PostgreSQL connectivity and a verified, smoke-tested
+  Active model; it returns `503` (`{"status":"not_ready"}`) and clears
+  `wcrs_active_model_info` if the database is unreachable, no deployment exists,
+  or loading/verification fails.
+- While unready, `run_model_recovery_loop` retries verification every
+  `MODEL_RECOVERY_INTERVAL` (`5.0` s default).
+- **Operator recovery path**: keep an internal administrative route to
+  `/api/v1/scoring/model-deployments` (plus `/health/live` and `/metrics`) when
+  load balancers remove unready instances from `/health/ready` rotation, so
+  operators can activate or roll back to a valid model version to restore readiness.
+
+## Alert thresholds
+
+See [observability.md](observability.md#initial-alert-conditions) for PromQL and
+VictoriaLogs expressions. Initial thresholds pending production calibration:
+
+- **Critical**: no ready instance for `1m` (`/health/ready` fails or `up == 0`),
+  or no usable active deployment (`absent(wcrs_active_model_info == 1)`).
+- **High**: any failed scoring with `fast_review_required=true`
+  (`service:wcrs-api _msg:scoring_failed fast_review_required:true`), or >1%
+  failed attempts over `5m` with at least `100` attempts.
+- **Warning**: HTTP p95 latency > `500 ms` over `5m`.
+
+## AWS deployment mapping
+
+```mermaid
+flowchart LR
+    ALB["Internal ALB / API Gateway"] --> ECS["Amazon ECS on Fargate (wcrs-api)"]
+    ECS --> RDS["Amazon RDS for PostgreSQL 18"]
+    ADOT["ADOT Collector"] -->|"/metrics"| ECS
+    ADOT --> AMP["Amazon Managed Service for Prometheus"]
+    ECS -->|"stdout JSON"| FL["FireLens + Fluent Bit"] --> CW["Amazon CloudWatch Logs"]
+    AMP --> AMG["Amazon Managed Grafana"]
+    CW --> AMG
+```
+
+| Component | Local Docker Compose | AWS deployment target |
+| --- | --- | --- |
+| Service | `api` container (Granian + FastAPI) | Amazon ECS on Fargate |
+| Database | PostgreSQL 18 (`db`) | Amazon RDS for PostgreSQL |
+| Metrics | VictoriaMetrics scrapes `/metrics` | ADOT scrapes `/metrics` and writes to Amazon Managed Service for Prometheus |
+| Logs | Fluent Bit forwards JSON logs to VictoriaLogs | FireLens with Fluent Bit routes JSON stdout logs to CloudWatch Logs |
+| Dashboards | Grafana | Amazon Managed Grafana |
+
+## Security, source boundary, and private access
+
+- **Caller-declared `source_system`**: the Business API accepts `manual_entry`,
+  `legacy_crm`, and `new_partner_feed` in request payloads and query parameters.
+  The service implements **no authentication**; any caller can declare any
+  supported `source_system`. Source filtering scopes queries, external
+  Application IDs, and idempotency keys, and provides **no access control**.
+- **Private network access**: deploy all endpoints inside private VPC subnets
+  behind internal load balancers or an API gateway that enforces authentication
+  and authorization upstream. Restrict `/api/v1/scoring/*` and `/metrics` to
+  internal operator and telemetry networks, while keeping an operator recovery
+  path to `/api/v1/scoring/model-deployments` reachable when `/health/ready`
+  returns `503`.
+- **Log hygiene**: structured JSON logs omit request payloads, Tax IDs, company
+  names, financial figures, credentials, and raw tracebacks.
+
+## Out of scope and deferred work
+
+- **Drift monitoring**: feature drift and prediction distribution change alerts
+  are deferred to a future drift monitoring specification.
+- **Automation and notifications**: automatic rollout/canary controllers and
+  alert notification infrastructure (SNS, PagerDuty, Slack) are outside this
+  delivery.

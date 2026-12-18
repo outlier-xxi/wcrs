@@ -33,7 +33,9 @@ flowchart LR
 
 ## Initial alert conditions
 
-See the [service API specification](agents/tasks/service-api/spec.md#initial-alert-conditions).
+See [operations](operations.md) for runtime timeouts, recovery procedures, and
+the AWS deployment mapping, and the
+[service API specification](agents/tasks/service-api/spec.md#initial-alert-conditions).
 Revisit thresholds after measuring production traffic.
 
 | Severity | Condition | Query or filter |
