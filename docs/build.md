@@ -117,5 +117,8 @@ Configuration files live under [docker/victoriametrics/prometheus.yml](../docker
 [docker/fluent-bit/fluent-bit.conf](../docker/fluent-bit/fluent-bit.conf),
 [docker/grafana/provisioning/datasources/datasources.yaml](../docker/grafana/provisioning/datasources/datasources.yaml),
 and [docker/grafana/provisioning/dashboards/dashboards.yaml](../docker/grafana/provisioning/dashboards/dashboards.yaml).
-See [observability](observability.md) for dashboard coverage and initial alert conditions.
-Keep non-default credentials in `.env` (git-ignored), never in tracked files.
+See [observability](observability.md) for dashboard coverage and initial alert
+conditions, [operations](operations.md) for runtime configuration, timeouts,
+rollout, recovery, and AWS deployment mapping, and [DESIGN.md](../DESIGN.md)
+for the system design overview. Keep non-default credentials in `.env`
+(git-ignored), never in tracked files.
