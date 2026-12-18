@@ -211,6 +211,13 @@ def test_monitor_service_wired_with_readonly_role_and_independent_of_api() -> No
     assert str(env["MONITOR_INTERVAL_SECONDS"]) == "900"
     assert str(env["MONITOR_WINDOW_HOURS"]) == "24"
     assert str(env["MONITOR_MIN_SAMPLES"]) == "200"
+    assert env["MONITOR_PROFILES_DIR"] == "/profiles"
+    assert any(
+        vol.get("source") == str(REPO_ROOT / "profiles")
+        and vol.get("target") == "/profiles"
+        and vol.get("read_only") is True
+        for vol in monitor.get("volumes", [])
+    )
     assert "--no-access-log" in " ".join(monitor["command"])
     assert "src.monitoring.app:create_monitor_app" in " ".join(monitor["command"])
 

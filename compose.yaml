@@ -78,8 +78,11 @@ services:
       MONITOR_INTERVAL_SECONDS: ${MONITOR_INTERVAL_SECONDS:-900}
       MONITOR_WINDOW_HOURS: ${MONITOR_WINDOW_HOURS:-24}
       MONITOR_MIN_SAMPLES: ${MONITOR_MIN_SAMPLES:-200}
+      MONITOR_PROFILES_DIR: /profiles
       ENVIRONMENT: ${ENVIRONMENT:-local}
       BUILD_VERSION: ${BUILD_VERSION:-0.1.0}
+    volumes:
+      - ./profiles:/profiles:ro
     ports:
       - "127.0.0.1:${MONITOR_PORT:-8001}:8001"
     depends_on:
