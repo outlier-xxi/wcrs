@@ -40,9 +40,9 @@ class Company(Base):
     """Current company registry entry."""
 
     __tablename__ = "companies"
-    __table_args__ = ({"comment": "Current company identity and classification."},)
 
     id: Mapped[int] = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Company ID.")  # noqa: E501
+    uuid: Mapped[UUID] = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public company UUIDv7.")  # noqa: E501
     tax_id: Mapped[str] = mapped_column(pg.TEXT, unique=True, comment="Normalized Spanish NIF or CIF.")  # noqa: E501
     created_at: Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), comment="Registration time.")  # noqa: E501
     modified_at: Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), onupdate=sa.func.now(), comment="Latest company update.")  # noqa: E501
@@ -51,6 +51,11 @@ class Company(Base):
     region_id: Mapped[int] = mapped_column(pg.BIGINT, sa.ForeignKey("regions.id"), comment="Registered region.")  # noqa: E501
     sector_id: Mapped[int] = mapped_column(pg.BIGINT, sa.ForeignKey("sectors.id"), comment="Assigned sector.")  # noqa: E501
 
+    __table_args__ = (
+        sa.CheckConstraint(sa.func.uuid_extract_version(uuid).is_not_distinct_from(7), name="company_uuidv7"),
+        {"comment": "Current company identity and classification."},
+    )
+
 
 class CompanyDetails(Base):
     """Financial snapshot used for scoring."""
@@ -58,6 +63,7 @@ class CompanyDetails(Base):
     __tablename__ = "company_details"
 
     id: Mapped[int] = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Snapshot ID.")  # noqa: E501
+    uuid: Mapped[UUID] = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public snapshot UUIDv7.")  # noqa: E501
     company_id: Mapped[int] = mapped_column(pg.BIGINT, sa.ForeignKey("companies.id"), comment="Company described by this snapshot.")  # noqa: E501
     created_at: Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), comment="Snapshot insertion time.")  # noqa: E501
     effective_at: Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True), comment="Time the reported figures apply to.")  # noqa: E501
@@ -68,6 +74,7 @@ class CompanyDetails(Base):
     source: Mapped[str] = mapped_column(pg.TEXT, comment="Origin of this snapshot.")  # noqa: E501
 
     __table_args__ = (
+        sa.CheckConstraint(sa.func.uuid_extract_version(uuid).is_not_distinct_from(7), name="snapshot_uuidv7"),
         sa.CheckConstraint(employees > 0, name="positive_employees"),
         sa.CheckConstraint(source.in_(["seed_data", "internal", "application"]), name="snapshot_source"),
         sa.CheckConstraint(currency.regexp_match("^[A-Z]{3}$"), name="snapshot_currency"),
@@ -110,12 +117,17 @@ class Model(Base):
     """Risk model identity across versions."""
 
     __tablename__ = "models"
-    __table_args__ = ({"comment": "Registered risk models."},)
 
     id: Mapped[int] = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Model ID.")  # noqa: E501
+    uuid: Mapped[UUID] = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public model UUIDv7.")  # noqa: E501
     created_at: Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), comment="Model registration time.")  # noqa: E501
-    name: Mapped[str] = mapped_column(pg.TEXT, comment="Model name.")  # noqa: E501
+    name: Mapped[str] = mapped_column(pg.TEXT, unique=True, comment="Model name.")  # noqa: E501
     family: Mapped[str] = mapped_column(pg.TEXT, comment="Model family.")  # noqa: E501
+
+    __table_args__ = (
+        sa.CheckConstraint(sa.func.uuid_extract_version(uuid).is_not_distinct_from(7), name="model_uuidv7"),
+        {"comment": "Registered risk models."},
+    )
 
 
 class ModelVersion(Base):
@@ -146,11 +158,16 @@ class ModelDeployment(Base):
     """Activation event, including rollbacks."""
 
     __tablename__ = "model_deployments"
-    __table_args__ = ({"comment": "Model activations ordered by deployment time and ID."},)
 
     id: Mapped[int] = mapped_column(pg.BIGINT, sa.Identity(), primary_key=True, comment="Deployment ID.")  # noqa: E501
+    uuid: Mapped[UUID] = mapped_column(pg.UUID, unique=True, server_default=sa.func.uuidv7(), comment="Public deployment UUIDv7.")  # noqa: E501
     model_version_id: Mapped[int] = mapped_column(pg.BIGINT, sa.ForeignKey("model_versions.id"), comment="Activated model version.")  # noqa: E501
     deployed_at: Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True), server_default=sa.func.now(), comment="Activation time.")  # noqa: E501
+
+    __table_args__ = (
+        sa.CheckConstraint(sa.func.uuid_extract_version(uuid).is_not_distinct_from(7), name="deployment_uuidv7"),
+        {"comment": "Model activations ordered by deployment time and ID."},
+    )
 
 
 class ScoringResult(Base):

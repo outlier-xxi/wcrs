@@ -6,9 +6,15 @@ from sqlalchemy import URL
 
 
 class Settings(BaseSettings):
-    """Connection settings for a single database role."""
+    """Database and service runtime configuration."""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    service_name: str = "wcrs-api"
+    environment: str = "local"
+    build_version: str = "0.1.0"
+    api_host: str = "127.0.0.1"
+    api_port: int = Field(default=8000, ge=1, le=65535)
 
     db_host: str = "127.0.0.1"
     db_port: int = 5432
@@ -18,6 +24,14 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("DB_PASSWORD", "APP_PASSWORD")
     )
     alembic_name: str = "wcrs"
+
+    db_pool_size: int = Field(default=5, gt=0)
+    db_max_overflow: int = Field(default=10, ge=0)
+    db_pool_timeout: float = Field(default=1.0, gt=0, allow_inf_nan=False)
+    db_statement_timeout: float = Field(default=2.0, gt=0, allow_inf_nan=False)
+    model_timeout: float = Field(default=2.0, gt=0, allow_inf_nan=False)
+    http_timeout: float = Field(default=5.0, gt=0, allow_inf_nan=False)
+    model_recovery_interval: float = Field(default=5.0, gt=0, allow_inf_nan=False)
 
     @property
     def database_url(self) -> URL:

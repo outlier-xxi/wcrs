@@ -80,3 +80,45 @@ the head in `migrations.alembic_wcrs` by default.
 ```bash
 DB_USER=wcrs_migrator DB_PASSWORD="$MIGRATOR_PASSWORD" uv run alembic revision --autogenerate -m short_description
 ```
+
+## Local observability
+
+`docker compose up -d --build` starts VictoriaMetrics, VictoriaLogs, Fluent Bit
+and Grafana alongside PostgreSQL, migrations and the API without an optional
+profile. Live scoring remains independent of monitoring availability via
+non-blocking async Docker `fluentd` logging and zero Compose startup
+dependencies on monitoring services.
+
+```mermaid
+flowchart LR
+    API["api (:8000)"] -->|"/metrics scrape"| VM["VictoriaMetrics (:8428)"]
+    API -->|"async fluentd stdout"| FB["Fluent Bit (:24224)"]
+    FB -->|"/insert/jsonline"| VL["VictoriaLogs (:9428)"]
+    VM --> GF["Grafana (:3000)"]
+    VL --> GF
+```
+
+All host ports bind to `127.0.0.1` and can be overridden in `.env` or the shell:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `API_PORT` | `8000` | Service API host port |
+| `DB_PORT` | `5432` | PostgreSQL host port |
+| `VM_PORT` | `8428` | VictoriaMetrics host port |
+| `VL_PORT` | `9428` | VictoriaLogs host port |
+| `FLUENTBIT_PORT` | `24224` | Fluent Bit forward input host port |
+| `GRAFANA_PORT` | `3000` | Grafana UI/API host port |
+| `METRICS_RETENTION` | `30d` | VictoriaMetrics `-retentionPeriod` (`vmdata` volume) |
+| `LOGS_RETENTION` | `14d` | VictoriaLogs `-retentionPeriod` (`vldata` volume) |
+| `GRAFANA_ADMIN_USER` | `admin` | Grafana admin username |
+| `GRAFANA_ADMIN_PASSWORD` | `admin` | Grafana admin password (override in ignored `.env`) |
+
+Configuration files live under [docker/victoriametrics/prometheus.yml](../docker/victoriametrics/prometheus.yml),
+[docker/fluent-bit/fluent-bit.conf](../docker/fluent-bit/fluent-bit.conf),
+[docker/grafana/provisioning/datasources/datasources.yaml](../docker/grafana/provisioning/datasources/datasources.yaml),
+and [docker/grafana/provisioning/dashboards/dashboards.yaml](../docker/grafana/provisioning/dashboards/dashboards.yaml).
+See [observability](observability.md) for dashboard coverage and initial alert
+conditions, [operations](operations.md) for runtime configuration, timeouts,
+rollout, recovery, and AWS deployment mapping, and [DESIGN.md](../DESIGN.md)
+for the system design overview. Keep non-default credentials in `.env`
+(git-ignored), never in tracked files.
