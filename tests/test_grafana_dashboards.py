@@ -131,6 +131,7 @@ def test_provisions_one_dashboard_with_three_expanded_sections() -> None:
 
     spec = dashboard["spec"]
     assert spec["title"] == "WCRS Overview"
+    assert {link["url"] for link in spec["links"]} >= {"/alerting/list", "/explore"}
     assert spec["layout"]["kind"] == "RowsLayout"
     sections = [row["spec"] for row in spec["layout"]["spec"]["rows"]]
     assert [section["title"] for section in sections] == ["Drift", "Scoring", "Service"]
@@ -193,6 +194,8 @@ def test_service_distinguishes_idle_traffic_from_missing_scrapes() -> None:
         assert 'route!~"/metrics|/health/.*"' in query["expr"]
     for panel_id in (203, 204, 206, 207, 208):
         assert all("route!~" not in expr for expr in _all_exprs(_panel_queries([panels[panel_id]])))
+    p207_steps = panels[207]["vizConfig"]["spec"]["fieldConfig"]["defaults"]["thresholds"]["steps"]
+    assert [step["value"] for step in p207_steps] == [None, 0.5]
 
 
 def test_scoring_section_covers_required_panels_and_exclusions() -> None:
@@ -250,6 +253,11 @@ def test_scoring_section_covers_required_panels_and_exclusions() -> None:
     assert 'max_over_time(up{job="wcrs-api"}[$__range])' in _panel_queries([share])[0]["spec"]["expr"]
     error_count = _panel_queries([summary_panels["Scoring errors"]])[0]["spec"]["expr"]
     assert 'or on() (0 * (max(max_over_time(up{job="wcrs-api"}[$__range])) == 1))' in error_count
+    scoring_panels = {panel["id"]: panel for panel in _section_panels("Scoring")}
+    replays_expr = _panel_queries([scoring_panels[109]])[0]["spec"]["expr"]
+    assert 'up{job="wcrs-api"}' in replays_expr
+    assert "No replays" in replays_expr
+    assert scoring_panels[107]["vizConfig"]["spec"]["options"]["showUnfilled"] is False
 
     # Omit drift analysis
     assert "wcrs_monitor_" not in joined
@@ -342,7 +350,38 @@ def test_drift_summary_requires_a_fresh_window_and_matches_alert_limits() -> Non
     assert "wcrs_monitor_feature_psi" in feature
     assert "wcrs_monitor_psi_high_threshold" in feature
     assert "wcrs_monitor_drifted_features_share" in feature and ">= bool 0.4" in feature
+    assert "or on() vector(0)" in feature
     assert "wcrs_monitor_window_ready == 1" in feature
+    feature_states = panels[32]["vizConfig"]["spec"]["fieldConfig"]["defaults"]["mappings"][0]["options"]
+    assert feature_states["3"]["text"] == "High + widespread"
+
+    # PSI threshold lines stay visible on the chart without crowding the ranked 5-feature legend.
+    hidden_legend = {
+        ov["matcher"]["options"]
+        for ov in panels[10]["vizConfig"]["spec"]["fieldConfig"]["overrides"]
+        if any(
+            prop["id"] == "custom.hideFrom" and prop["value"].get("legend") is True
+            for prop in ov["properties"]
+        )
+    }
+    assert hidden_legend == {"Warning threshold", "High threshold"}
+
+    # Side-by-side feature drift breakdown table merges PSI, KS stat, and KS p-value.
+    breakdown = panels[34]
+    assert breakdown["vizConfig"]["group"] == "table"
+    breakdown_exprs = _all_exprs(_panel_queries([breakdown]))
+    assert any("wcrs_monitor_feature_psi" in expr for expr in breakdown_exprs)
+    assert any("wcrs_monitor_feature_ks_statistic" in expr for expr in breakdown_exprs)
+    assert any("wcrs_monitor_feature_ks_pvalue" in expr for expr in breakdown_exprs)
+    assert [t["kind"] for t in breakdown["data"]["spec"]["transformations"]] == [
+        "merge",
+        "organize",
+        "sortBy",
+    ]
+
+    all_drift = {p["id"]: p for p in _section_panels("Drift", include_collapsed=True)}
+    p12_steps = all_drift[12]["vizConfig"]["spec"]["fieldConfig"]["defaults"]["thresholds"]["steps"]
+    assert [step["value"] for step in p12_steps] == [None, 0.05]
 
     gap = _panel_queries([panels[33]])[0]["spec"]["expr"]
     assert gap == _panel_queries([panels[29]])[0]["spec"]["expr"]
