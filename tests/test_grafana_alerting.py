@@ -305,6 +305,7 @@ async def test_unready_collecting_window_refreshes_last_success_and_raises_no_al
                     state=state,
                     is_ready=False,
                     is_active=True,
+                    training_dataset_version="0.0.1",
                 ),
             ),
         )
@@ -331,6 +332,7 @@ async def test_unready_collecting_window_refreshes_last_success_and_raises_no_al
             monitor_interval_seconds=900.0,
             monitor_window_hours=24.0,
             monitor_min_samples=200,
+            monitor_profiles_dir=REPO_ROOT / "profiles",
         )
     )
     # Pre-startup uninitialized registry must not trigger evaluation-failed alert.
@@ -400,6 +402,7 @@ async def test_monitor_postgres_db_read_failure_and_recovery_preserves_live_scor
             monitor_interval_seconds=0.05,
             monitor_window_hours=24.0,
             monitor_min_samples=5,
+            monitor_profiles_dir=REPO_ROOT / "profiles",
         )
     )
 
