@@ -30,11 +30,12 @@ def _register_openapi_surface(
     version: str,
     base_path: str,
     routes: Sequence[BaseRoute],
+    docs_paths: Sequence[str] | None = None,
 ) -> None:
     """Register isolated OpenAPI JSON and Swagger UI routes for one API group."""
     prefix = base_path.rstrip("/")
     openapi_path = f"{prefix}/openapi.json"
-    docs_path = f"{prefix}/docs"
+    resolved_docs_paths = docs_paths if docs_paths is not None else (f"{prefix}/docs",)
     cached_schema: dict[str, Any] | None = None
 
     @app.get(openapi_path, include_in_schema=False)
@@ -49,12 +50,19 @@ def _register_openapi_surface(
             )
         return JSONResponse(cached_schema)
 
-    @app.get(docs_path, include_in_schema=False)
     async def swagger_ui() -> HTMLResponse:
         """Serve the Swagger UI page bound to this API surface's OpenAPI schema."""
         return get_swagger_ui_html(
             openapi_url=openapi_path,
             title=f"{title} - Swagger UI",
+        )
+
+    for docs_path in resolved_docs_paths:
+        app.add_api_route(
+            docs_path,
+            swagger_ui,
+            methods=["GET"],
+            include_in_schema=False,
         )
 
 
@@ -136,6 +144,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version=resolved_settings.build_version,
         base_path="",
         routes=operational_router.routes,
+        docs_paths=("/operational/docs",),
+    )
+    _register_openapi_surface(
+        app,
+        title="Working Capital Risk Scoring - All APIs",
+        version=resolved_settings.build_version,
+        base_path="/all",
+        routes=[
+            *business_router.routes,
+            *scoring_router.routes,
+            *operational_router.routes,
+        ],
+        docs_paths=("/docs", "/all/docs"),
     )
 
     install_error_handlers(app)
