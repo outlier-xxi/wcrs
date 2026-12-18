@@ -4,36 +4,46 @@ import hashlib
 import hmac
 import json
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Header, Request, Response, status
+from fastapi import APIRouter, Header, Query, Request, Response, status
 from pydantic import (
     UUID7,
     BaseModel,
     BeforeValidator,
     ConfigDict,
     Field,
-    ValidationError,
 )
 from sqlalchemy.dialects import postgresql as pg
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from src.api.companies import UtcDatetime, db_connection, ensure_utc
-from src.api.company_details import resolve_company_details
+from src.api.company_details import UtcAwareDatetime, resolve_company_details
 from src.api.deployments import PinnedDeployment, resolve_active_deployment
 from src.api.errors import ERROR_CATALOGUE, ApiError, ErrorCode
 from src.api.money import (
     CurrencyCode,
+    EurOutputAmount,
     PositiveEurAmount,
     format_eur_decimal,
     require_eur,
 )
+from src.api.pagination import (
+    Page,
+    PaginationQuery,
+    build_page,
+    decode_keyset_cursor,
+    encode_keyset_cursor,
+    validate_date_range,
+)
+from src.api.predictions import ScoringExecutionError, execute_risk_model
 from src.api.schemas import StrictRequestModel
 from src.common.log import logger
 from src.common.settings import Settings
@@ -47,7 +57,7 @@ from src.db.models import (
     ScoringSubmission,
 )
 from src.scoring.cache import ModelVersionCache
-from src.scoring.contracts import ModelInput, ModelOutput
+from src.scoring.contracts import ModelOutput
 
 SourceSystem = Literal["manual_entry", "legacy_crm", "new_partner_feed"]
 StrictBool = Annotated[bool, Field(strict=True)]
@@ -93,6 +103,24 @@ class ScoringSubmissionResponse(BaseModel):
     risk_score: float | None
     model_version: UUID
     scored_at: UtcDatetime
+
+
+class ScoringSubmissionDetailResponse(BaseModel):
+    """Public representation of a persisted Scoring submission."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    submission_id: UUID
+    company_id: UUID
+    company_details_id: UUID
+    idempotency_key: UUID
+    external_application_id: str
+    source_system: SourceSystem
+    requested_amount: EurOutputAmount
+    currency: str
+    fast_review_required: bool
+    referred_by_partner_channel: bool
+    created_at: UtcDatetime
 
 
 @dataclass(frozen=True)
@@ -397,24 +425,6 @@ async def _check_prior_live_outcome(
     return None
 
 
-class _ScoringAttemptFailed(Exception):
-    """Internal failure raised during one scoring attempt with measured latency."""
-
-    def __init__(self, error_code: ErrorCode, latency_ms: int) -> None:
-        self.error_code = error_code
-        self.latency_ms = latency_ms
-        super().__init__(error_code.value)
-
-
-def _validate_model_output(raw_output: object) -> ModelOutput:
-    """Validate model output against ModelOutput contract."""
-    if isinstance(raw_output, ModelOutput):
-        return ModelOutput.model_validate(
-            {"risk_label": raw_output.risk_label, "risk_score": raw_output.risk_score}
-        )
-    return ModelOutput.model_validate(raw_output)
-
-
 def _execute_pinned_model(
     pinned: PinnedDeployment,
     snapshot: _SnapshotFigures,
@@ -423,44 +433,15 @@ def _execute_pinned_model(
     model_timeout: float,
     http_deadline: float,
 ) -> tuple[ModelOutput, int]:
-    """Run model input validation, synchronous prediction, timeout check, and output check."""
-    scoring_started = time.monotonic()
-    model_deadline = min(scoring_started + model_timeout, http_deadline)
-
-    def _elapsed_ms() -> int:
-        return max(0, round((time.monotonic() - scoring_started) * 1000))
-
-    try:
-        model_input = ModelInput(
-            annual_revenue=snapshot.annual_revenue,
-            employees=snapshot.employees,
-            requested_amount=submission.requested_amount,
-        )
-    except ValidationError as exc:
-        raise _ScoringAttemptFailed(ErrorCode.MODEL_INPUT_INVALID, _elapsed_ms()) from exc
-
-    if time.monotonic() > model_deadline:
-        raise _ScoringAttemptFailed(ErrorCode.MODEL_TIMEOUT, _elapsed_ms())
-
-    try:
-        raw_output = pinned.model.predict(model_input)
-    except Exception as exc:
-        code = (
-            ErrorCode.MODEL_TIMEOUT
-            if time.monotonic() > model_deadline
-            else ErrorCode.MODEL_EXECUTION_FAILED
-        )
-        raise _ScoringAttemptFailed(code, _elapsed_ms()) from exc
-
-    if time.monotonic() > model_deadline:
-        raise _ScoringAttemptFailed(ErrorCode.MODEL_TIMEOUT, _elapsed_ms())
-
-    try:
-        validated_output = _validate_model_output(raw_output)
-    except ValidationError as exc:
-        raise _ScoringAttemptFailed(ErrorCode.MODEL_OUTPUT_INVALID, _elapsed_ms()) from exc
-
-    return validated_output, _elapsed_ms()
+    """Run model execution for a pinned deployment and snapshot."""
+    return execute_risk_model(
+        pinned.model,
+        annual_revenue=snapshot.annual_revenue,
+        employees=snapshot.employees,
+        requested_amount=submission.requested_amount,
+        model_timeout=model_timeout,
+        http_deadline=http_deadline,
+    )
 
 
 async def _persist_live_success(
@@ -569,9 +550,133 @@ async def _persist_live_failure_and_check_winner(
         return await _fetch_live_success(conn, submission)
 
 
+def _submission_detail_select() -> sa.Select[Any]:
+    """Build the base projection for source-scoped scoring submission reads."""
+    return (
+        sa.select(
+            ScoringSubmission.id,
+            ScoringSubmission.uuid.label("submission_id"),
+            Company.uuid.label("company_id"),
+            CompanyDetails.uuid.label("company_details_id"),
+            ScoringSubmission.idempotency_key,
+            ScoringSubmission.external_application_id,
+            ScoringSubmission.source_system,
+            ScoringSubmission.requested_amount,
+            ScoringSubmission.currency,
+            ScoringSubmission.fast_review_required,
+            ScoringSubmission.referred_by_partner_channel,
+            ScoringSubmission.created_at,
+        )
+        .select_from(ScoringSubmission)
+        .join(
+            CompanyDetails,
+            ScoringSubmission.company_details_id == CompanyDetails.id,
+        )
+        .join(Company, CompanyDetails.company_id == Company.id)
+    )
+
+
+def _row_to_submission_detail(row: Mapping[str, Any]) -> ScoringSubmissionDetailResponse:
+    """Map a database row mapping to a public ScoringSubmissionDetailResponse."""
+    return ScoringSubmissionDetailResponse(
+        submission_id=row["submission_id"],
+        company_id=row["company_id"],
+        company_details_id=row["company_details_id"],
+        idempotency_key=row["idempotency_key"],
+        external_application_id=row["external_application_id"],
+        source_system=row["source_system"],
+        requested_amount=row["requested_amount"],
+        currency=row["currency"],
+        fast_review_required=row["fast_review_required"],
+        referred_by_partner_channel=row["referred_by_partner_channel"],
+        created_at=row["created_at"],
+    )
+
+
 def create_scoring_submissions_router() -> APIRouter:
     """Create Business API routes for live scoring submissions."""
     router = APIRouter()
+
+    @router.get(
+        "/scoring-submissions",
+        response_model=Page[ScoringSubmissionDetailResponse],
+    )
+    async def list_scoring_submissions(
+        request: Request,
+        pagination: PaginationQuery,
+        source_system: Annotated[SourceSystem, Query()],
+        external_application_id: Annotated[ExternalApplicationId | None, Query()] = None,
+        company_id: Annotated[UUID | None, Query()] = None,
+        created_from: Annotated[UtcAwareDatetime | None, Query()] = None,
+        created_to: Annotated[UtcAwareDatetime | None, Query()] = None,
+    ) -> Page[ScoringSubmissionDetailResponse]:
+        """List source-scoped scoring submissions with optional filters and cursor pagination."""
+        validate_date_range(created_from, created_to)
+        cursor_pos = (
+            decode_keyset_cursor(pagination.cursor, expected_scope=source_system)
+            if pagination.cursor is not None
+            else None
+        )
+
+        stmt = _submission_detail_select().where(
+            ScoringSubmission.source_system == source_system
+        )
+        if external_application_id is not None:
+            stmt = stmt.where(
+                ScoringSubmission.external_application_id == external_application_id
+            )
+        if company_id is not None:
+            stmt = stmt.where(Company.uuid == company_id)
+        if created_from is not None:
+            stmt = stmt.where(ScoringSubmission.created_at >= created_from)
+        if created_to is not None:
+            stmt = stmt.where(ScoringSubmission.created_at <= created_to)
+        if cursor_pos is not None:
+            cursor_ts, cursor_id = cursor_pos
+            stmt = stmt.where(
+                sa.tuple_(ScoringSubmission.created_at, ScoringSubmission.id)
+                < sa.tuple_(cursor_ts, cursor_id)
+            )
+
+        stmt = stmt.order_by(
+            ScoringSubmission.created_at.desc(), ScoringSubmission.id.desc()
+        ).limit(pagination.limit + 1)
+
+        engine: AsyncEngine = request.app.state.db_engine
+        settings: Settings = request.app.state.settings
+        async with db_connection(engine, settings) as conn:
+            rows = (await conn.execute(stmt)).mappings().all()
+
+        return build_page(
+            rows,
+            limit=pagination.limit,
+            item_builder=_row_to_submission_detail,
+            cursor_builder=lambda row: encode_keyset_cursor(
+                row["created_at"], row["id"], scope=source_system
+            ),
+        )
+
+    @router.get(
+        "/scoring-submissions/{submission_id}",
+        response_model=ScoringSubmissionDetailResponse,
+    )
+    async def get_scoring_submission(
+        submission_id: UUID,
+        request: Request,
+        source_system: Annotated[SourceSystem, Query()],
+    ) -> ScoringSubmissionDetailResponse:
+        """Retrieve a single scoring submission scoped by its source_system."""
+        stmt = _submission_detail_select().where(
+            ScoringSubmission.uuid == submission_id,
+            ScoringSubmission.source_system == source_system,
+        )
+        engine: AsyncEngine = request.app.state.db_engine
+        settings: Settings = request.app.state.settings
+        async with db_connection(engine, settings) as conn:
+            row = (await conn.execute(stmt)).mappings().one_or_none()
+        if row is None:
+            raise ApiError(ErrorCode.SUBMISSION_NOT_FOUND)
+        return _row_to_submission_detail(row)
 
     @router.post(
         "/scoring-submissions",
@@ -633,7 +738,7 @@ def create_scoring_submissions_router() -> APIRouter:
                 model_timeout=settings.model_timeout,
                 http_deadline=http_deadline,
             )
-        except _ScoringAttemptFailed as exc:
+        except ScoringExecutionError as exc:
             winner = await _persist_live_failure_and_check_winner(
                 engine, settings, submission, pinned, exc.error_code, exc.latency_ms
             )
