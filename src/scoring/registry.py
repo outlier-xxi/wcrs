@@ -5,12 +5,13 @@ import hmac
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 from types import MappingProxyType
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from src.scoring.contracts import HeuristicParams, RiskModel
+from src.scoring.contracts import HeuristicParams, ModelInput, ModelOutput, RiskModel
 from src.scoring.heuristic import HeuristicRiskModel
 
 HEURISTIC_V1_KEY = "heuristic_v1"
@@ -44,6 +45,17 @@ class InvalidModelParametersError(ModelRegistryError):
 
 class ModelLoadingFailedError(ModelRegistryError):
     """Raised when an unexpected error occurs while instantiating a model."""
+
+
+class ModelSmokeTestFailedError(ModelRegistryError):
+    """Raised when a model fails its smoke prediction check."""
+
+
+SMOKE_TEST_INPUT = ModelInput(
+    annual_revenue=Decimal("1500000.00"),
+    employees=25,
+    requested_amount=Decimal("250000.00"),
+)
 
 
 @dataclass(frozen=True)
@@ -155,3 +167,19 @@ def verify_and_load_model_version(
         return spec.model_cls(validated)
     except Exception as exc:
         raise ModelLoadingFailedError("Model initialization failed.") from exc
+
+
+def smoke_test_model(model: RiskModel) -> ModelOutput:
+    """Run a deterministic smoke prediction and validate the output contract."""
+    try:
+        output = model.predict(SMOKE_TEST_INPUT)
+    except Exception as exc:
+        raise ModelSmokeTestFailedError("Model smoke prediction failed.") from exc
+    if not isinstance(output, ModelOutput):
+        raise ModelSmokeTestFailedError("Model smoke prediction returned invalid type.")
+    try:
+        return ModelOutput.model_validate(output.model_dump())
+    except ValidationError as exc:
+        raise ModelSmokeTestFailedError(
+            "Model smoke prediction returned invalid output."
+        ) from exc

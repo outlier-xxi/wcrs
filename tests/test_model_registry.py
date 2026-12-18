@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from src.scoring.contracts import HeuristicParams, ModelInput
+from src.scoring.contracts import HeuristicParams, ModelInput, ModelOutput
 from src.scoring.heuristic import HeuristicRiskModel
 from src.scoring.registry import (
     HEURISTIC_V1_CODE_VERSION,
@@ -16,10 +16,12 @@ from src.scoring.registry import (
     IncompatibleModelImplementationError,
     InvalidModelParametersError,
     ModelIntegrityCheckFailedError,
+    ModelSmokeTestFailedError,
     UnsupportedModelImplementationError,
     compute_params_digest,
     get_implementation_by_key,
     prepare_model_version_params,
+    smoke_test_model,
     verify_and_load_model_version,
 )
 
@@ -231,3 +233,33 @@ def test_verify_and_load_rejects_invalid_stored_params_even_with_valid_digest() 
             params=bad_params,
             artifact_hash=bad_digest,
         )
+
+
+def test_smoke_test_model_accepts_valid_heuristic_and_rejects_broken_models() -> None:
+    """Smoke prediction passes for valid models and fails on exceptions or bad outputs."""
+    valid_model = HeuristicRiskModel(
+        HeuristicParams(
+            revenue_per_employee_floor=Decimal(40000),
+            requested_to_revenue_ceiling=Decimal("0.20"),
+        )
+    )
+    output = smoke_test_model(valid_model)
+    assert output.risk_label in {"low_risk", "high_risk"}
+
+    class RaisingModel:
+        def predict(self, features: ModelInput) -> ModelOutput:
+            raise RuntimeError("boom")
+
+    class WrongTypeModel:
+        def predict(self, features: ModelInput) -> ModelOutput:
+            return {"risk_label": "low_risk"}  # type: ignore[return-value]
+
+    class InvalidOutputModel:
+        def predict(self, features: ModelInput) -> ModelOutput:
+            return ModelOutput.model_construct(
+                risk_label="unknown", risk_score=float("nan")
+            )
+
+    for broken in (RaisingModel(), WrongTypeModel(), InvalidOutputModel()):
+        with pytest.raises(ModelSmokeTestFailedError):
+            smoke_test_model(broken)

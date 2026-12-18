@@ -4,7 +4,16 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, status
+from pydantic import AwareDatetime
 
+from src.api.deployments import (
+    CreateModelDeploymentRequest,
+    ModelDeploymentResponse,
+    deploy_model_version,
+    get_active_model_deployment,
+    get_model_deployment,
+    list_model_deployments,
+)
 from src.api.pagination import Page, PaginationQuery
 from src.api.registry import (
     CreateModelRequest,
@@ -72,5 +81,45 @@ def create_scoring_router() -> APIRouter:
     ) -> ModelVersionResponse:
         """Retrieve a single registered model version by UUID."""
         return await get_model_version(request, version_id)
+
+    @router.post("/model-deployments", status_code=status.HTTP_201_CREATED)
+    async def create_model_deployment_endpoint(
+        request: Request,
+        payload: CreateModelDeploymentRequest,
+    ) -> ModelDeploymentResponse:
+        """Verify, smoke-test, and activate or roll back to a model version."""
+        return await deploy_model_version(request, payload)
+
+    @router.get("/model-deployments")
+    async def list_model_deployments_endpoint(
+        request: Request,
+        pagination: PaginationQuery,
+        model_version: Annotated[UUID | None, Query()] = None,
+        deployed_from: Annotated[AwareDatetime | None, Query()] = None,
+        deployed_to: Annotated[AwareDatetime | None, Query()] = None,
+    ) -> Page[ModelDeploymentResponse]:
+        """List model deployments with cursor pagination and optional filters."""
+        return await list_model_deployments(
+            request,
+            pagination,
+            model_version=model_version,
+            deployed_from=deployed_from,
+            deployed_to=deployed_to,
+        )
+
+    @router.get("/model-deployments/active")
+    async def get_active_model_deployment_endpoint(
+        request: Request,
+    ) -> ModelDeploymentResponse:
+        """Retrieve the currently active model deployment."""
+        return await get_active_model_deployment(request)
+
+    @router.get("/model-deployments/{deployment_id}")
+    async def get_model_deployment_endpoint(
+        request: Request,
+        deployment_id: UUID,
+    ) -> ModelDeploymentResponse:
+        """Retrieve a single model deployment by UUID."""
+        return await get_model_deployment(request, deployment_id)
 
     return router
