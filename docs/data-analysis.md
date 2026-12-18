@@ -54,6 +54,12 @@
 
 ### EDA results:
 
+Data issues:
 - [CRITICAL] After cleaning we don't have data that prototype scores as high_risk, only low_risk. Before cleaning we had data with high_risk scores. We need to notify about this immediately.
 - [WARNING] 12 annual_ebitda has anomaly values. Further data investigation needed.
+- 9 rows have negative annual_ebitda and pass with low_risk. Should we take this into account in a model or in a code?
+- region: We need to standardize region to one of postal code, INE (CODAUTO), ISO 3166-2:ES. And keep in mind that we can go world wide.
+
+Business workflow:
+- Notes category `Follow up next quarter`: We need to ask business how do they work with this
 

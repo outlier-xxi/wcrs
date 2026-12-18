@@ -86,4 +86,5 @@ What's left
 - Check model deployments
 - Design, outline canary and shadowing. `execution_mode` is already implemented in `submission_results`.
 - Check alert notifications
+- Check alerts for rush review flag in submission, when scoring failed.
 - Design and simulate repayments to scoring results to measure defaults by risk label
