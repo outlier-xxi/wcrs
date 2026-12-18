@@ -26,6 +26,22 @@ services:
       db:
         condition: service_healthy
     command: uv run alembic upgrade head
+  api:
+    build: .
+    environment:
+      DB_HOST: db
+      DB_USER: wcrs_app
+      DB_PASSWORD: ${APP_PASSWORD}
+      API_HOST: 0.0.0.0
+      API_PORT: "8000"
+      ENVIRONMENT: ${ENVIRONMENT:-local}
+      BUILD_VERSION: ${BUILD_VERSION:-0.1.0}
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: uv run granian --interface asgi --host 0.0.0.0 --port 8000 --workers 1 --factory src.api.app:create_app
 
 volumes:
   pgdata:
