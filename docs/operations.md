@@ -146,6 +146,40 @@ flowchart LR
 - **Log hygiene**: structured JSON logs omit request payloads, Tax IDs, company
   names, financial figures, credentials, and raw tracebacks.
 
+## Local traffic simulation
+
+Starting Docker Compose generates no synthetic Scoring submissions. Once the
+local stack is healthy (`/health/ready`), operators can opt in to a bounded,
+reproducible simulation with [traffic.py](../src/monitoring/traffic.py):
+
+```bash
+uv run python -m src.monitoring.traffic \
+  --base-url "http://127.0.0.1:${API_PORT:-8000}" \
+  --phase all \
+  --rate 2 \
+  --duration 30 \
+  --seed 42 \
+  --shift-factor 2.5 \
+  --retry-rate 0.1
+```
+
+- **Phases and scaling**: `--phase all` runs `baseline`, `shifted`, and
+  `recovery` in sequence across `--duration` using the same Company mix from
+  `data/dataset/0.0.1/dataset.jsonl` (override with `--dataset-path` or run a
+  single phase with `--phase baseline|shifted|recovery`). `baseline` and
+  `recovery` preserve each Application's `source_system` and original
+  `requested_amount`; `shifted` multiplies `requested_amount` by
+  `--shift-factor`.
+- **Reproducibility and idempotency**: repeating `--seed` reproduces the
+  sampled sequence and retry pattern while generating a unique
+  `external_application_id` and fresh UUIDv7 `Idempotency-Key` per new
+  submission. Retries reuse the original payload and key (`200 OK` replay) and
+  never create duplicate successes.
+- **Stopping and summaries**: the run stops automatically after `--duration` or
+  immediately on `Ctrl+C` (`SIGINT`) / `SIGTERM` after the in-flight request,
+  emitting `traffic_phase_summary` JSON records (`successes`, `replays`,
+  `errors`, `high_risk_count`, `high_risk_share`) without financial inputs.
+
 ## Out of scope and deferred work
 
 - **Drift monitoring**: feature drift and prediction distribution change alerts
