@@ -133,16 +133,22 @@ VictoriaLogs expressions. Initial thresholds pending production calibration:
 flowchart LR
     ALB["Internal ALB / API Gateway"] --> ECS["Amazon ECS on Fargate (wcrs-api)"]
     ECS --> RDS["Amazon RDS for PostgreSQL 18"]
+    MON["Amazon ECS on Fargate (wcrs-monitor)"] -->|"read-only"| RDS
+    S3["Amazon S3 (reference profiles & baselines)"] --> MON
     ADOT["ADOT Collector"] -->|"/metrics"| ECS
+    ADOT -->|"/metrics"| MON
     ADOT --> AMP["Amazon Managed Service for Prometheus"]
     ECS -->|"stdout JSON"| FL["FireLens + Fluent Bit"] --> CW["Amazon CloudWatch Logs"]
+    MON -->|"stdout JSON"| FL
     AMP --> AMG["Amazon Managed Grafana"]
     CW --> AMG
 ```
 
 | Component | Local Docker Compose | AWS deployment target |
 | --- | --- | --- |
-| Service | `api` container (Granian + FastAPI) | Amazon ECS on Fargate |
+| Service | `api` container (Granian + FastAPI) | Amazon ECS on Fargate (`wcrs-api`) |
+| Drift monitor | `monitor` container (Granian + FastAPI, read-only role) | Separate Amazon ECS on Fargate service (`wcrs-monitor`) |
+| Reference profiles & baselines | `./profiles` mounted read-only (`/profiles`) | Amazon S3 versioned bucket/prefix (`profiles/` & `profiles/baselines/`) |
 | Database | PostgreSQL 18 (`db`) | Amazon RDS for PostgreSQL |
 | Metrics | VictoriaMetrics scrapes `/metrics` | ADOT scrapes `/metrics` and writes to Amazon Managed Service for Prometheus |
 | Logs | Fluent Bit forwards JSON logs to VictoriaLogs | FireLens with Fluent Bit routes JSON stdout logs to CloudWatch Logs |
