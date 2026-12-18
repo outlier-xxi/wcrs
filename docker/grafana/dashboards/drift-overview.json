@@ -15,7 +15,7 @@
       }
     ]
   },
-  "description": "Drift monitor evaluation status, last successful evaluation age, active deployment, per-deployment observation counts, empty/collecting/ready window states, drifted feature share, five-feature PSI/KS drift, and high-risk model prediction share vs baseline (independent of repayment outcomes).",
+  "description": "Monitor health and ready-window drift for the active Model deployment. Compare input PSI and live high-risk prediction share with the Reference dataset.",
   "editable": false,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -31,35 +31,26 @@
         "defaults": {
           "mappings": [
             {
+              "type": "value",
               "options": {
-                "0": {
-                  "color": "red",
-                  "index": 1,
-                  "text": "Failing"
-                },
                 "1": {
+                  "text": "Healthy",
                   "color": "green",
-                  "index": 0,
-                  "text": "Healthy"
+                  "index": 0
+                },
+                "0": {
+                  "text": "Failed",
+                  "color": "red",
+                  "index": 1
+                },
+                "-1": {
+                  "text": "Unavailable",
+                  "color": "gray",
+                  "index": 2
                 }
-              },
-              "type": "value"
-            }
-          ],
-          "noValue": "Unknown",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
               }
-            ]
-          }
+            }
+          ]
         },
         "overrides": []
       },
@@ -70,56 +61,6 @@
         "y": 0
       },
       "id": 1,
-      "options": {
-        "colorMode": "background",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "value"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_evaluation_status",
-          "instant": true,
-          "legendFormat": "status",
-          "range": false,
-          "refId": "A"
-        }
-      ],
-      "title": "Monitor Evaluation Status",
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "noValue": "Never",
-          "unit": "s"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 6,
-        "y": 0
-      },
-      "id": 2,
       "options": {
         "colorMode": "value",
         "graphMode": "none",
@@ -141,15 +82,16 @@
             "uid": "victoriametrics"
           },
           "editorMode": "code",
-          "expr": "time() - (wcrs_monitor_last_success_timestamp_seconds > 0)",
+          "expr": "(max(wcrs_monitor_evaluation_status) and on() (max(up{job=\"wcrs-monitor\"}) == 1)) or on() vector(-1)",
           "instant": true,
-          "legendFormat": "age",
+          "legendFormat": "",
           "range": false,
           "refId": "A"
         }
       ],
-      "title": "Last Successful Evaluation Age",
-      "type": "stat"
+      "title": "Monitor evaluation",
+      "type": "stat",
+      "description": "Result of the latest evaluation while VictoriaMetrics can scrape the monitor."
     },
     {
       "datasource": {
@@ -158,18 +100,19 @@
       },
       "fieldConfig": {
         "defaults": {
-          "noValue": "200",
-          "unit": "short"
+          "noValue": "No successful evaluation",
+          "unit": "s",
+          "decimals": 0
         },
         "overrides": []
       },
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 12,
+        "w": 6,
+        "x": 6,
         "y": 0
       },
-      "id": 3,
+      "id": 2,
       "options": {
         "colorMode": "none",
         "graphMode": "none",
@@ -191,15 +134,16 @@
             "uid": "victoriametrics"
           },
           "editorMode": "code",
-          "expr": "wcrs_monitor_min_samples",
+          "expr": "(time() - (max(wcrs_monitor_last_success_timestamp_seconds) > 0)) and on() (max(up{job=\"wcrs-monitor\"}) == 1)",
           "instant": true,
-          "legendFormat": "min_samples",
+          "legendFormat": "",
           "range": false,
           "refId": "A"
         }
       ],
-      "title": "Min Observations",
-      "type": "stat"
+      "title": "Last successful evaluation",
+      "type": "stat",
+      "description": "Elapsed time since the monitor last calculated a snapshot. The standard evaluation interval is 15 minutes."
     },
     {
       "datasource": {
@@ -208,7 +152,317 @@
       },
       "fieldConfig": {
         "defaults": {
-          "noValue": "No active deployment"
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Empty",
+                  "color": "gray",
+                  "index": 0
+                },
+                "1": {
+                  "text": "Collecting",
+                  "color": "orange",
+                  "index": 1
+                },
+                "2": {
+                  "text": "Ready",
+                  "color": "green",
+                  "index": 2
+                },
+                "-1": {
+                  "text": "Unavailable",
+                  "color": "gray",
+                  "index": 3
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 0
+      },
+      "id": 5,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "editorMode": "code",
+          "expr": "(max(wcrs_monitor_window_state{state=\"collecting\"} and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1) and on() (max(up{job=\"wcrs-monitor\"}) == 1)) + 2 * max(wcrs_monitor_window_ready and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1) and on() (max(up{job=\"wcrs-monitor\"}) == 1))) or on() vector(-1)",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Active deployment window",
+      "type": "stat",
+      "description": "Empty or collecting windows need more successful submissions. Drift comparisons appear when the active deployment is ready."
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 0
+      },
+      "id": 6,
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "editorMode": "code",
+          "expr": "max(wcrs_monitor_window_observations and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1) and on() (max(up{job=\"wcrs-monitor\"}) == 1))",
+          "instant": true,
+          "legendFormat": "Observed",
+          "range": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "editorMode": "code",
+          "expr": "max(wcrs_monitor_min_samples) and on() (max(up{job=\"wcrs-monitor\"}) == 1)",
+          "instant": true,
+          "legendFormat": "Required",
+          "range": false,
+          "refId": "B"
+        }
+      ],
+      "title": "Window observations",
+      "type": "stat",
+      "description": "Successful live predictions in the active deployment's lookback window and the minimum needed before drift is calculated."
+    },
+    {
+      "id": 31,
+      "title": "",
+      "type": "text",
+      "transparent": true,
+      "options": {
+        "mode": "markdown",
+        "content": "**When drift is available**\n\nDrift uses data from successful live Scoring submissions for the active deployment. Drift charts start once the observation minimum is reached and update at the configured interval. Prediction comparisons also need an available baseline."
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 24,
+        "x": 0,
+        "y": 4
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "max": 1,
+          "min": 0,
+          "noValue": "Awaiting ready window",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.2
+              },
+              {
+                "color": "red",
+                "value": 0.4
+              }
+            ]
+          },
+          "unit": "percentunit",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 0,
+        "y": 7
+      },
+      "id": 13,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "editorMode": "code",
+          "expr": "max(wcrs_monitor_drifted_features_share and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1) and on(deployment_id, model_version) (wcrs_monitor_window_ready == 1) and on() (max(up{job=\"wcrs-monitor\"}) == 1) and on() (max(wcrs_monitor_evaluation_status) == 1) and on() ((time() - max(wcrs_monitor_last_success_timestamp_seconds)) <= (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)))",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Drifted feature share",
+      "type": "stat",
+      "description": "Share of the monitored features whose PSI meets or exceeds the warning threshold in the latest successful, fresh, ready evaluation."
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 8,
+        "y": 7
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "editorMode": "code",
+          "expr": "max(wcrs_monitor_window_seconds)",
+          "instant": true,
+          "legendFormat": "Lookback",
+          "range": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "editorMode": "code",
+          "expr": "max(wcrs_monitor_evaluation_interval_seconds)",
+          "instant": true,
+          "legendFormat": "Evaluate every",
+          "range": false,
+          "refId": "B"
+        }
+      ],
+      "title": "Monitor schedule",
+      "type": "stat",
+      "description": "Configured lookback for observations and interval between evaluations."
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "Available",
+                  "color": "green",
+                  "index": 0
+                },
+                "0": {
+                  "text": "Unavailable",
+                  "color": "orange",
+                  "index": 1
+                },
+                "-1": {
+                  "text": "Awaiting ready window",
+                  "color": "gray",
+                  "index": 2
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -216,11 +470,11 @@
         "h": 4,
         "w": 8,
         "x": 16,
-        "y": 0
+        "y": 7
       },
-      "id": 4,
+      "id": 30,
       "options": {
-        "colorMode": "none",
+        "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
@@ -231,7 +485,7 @@
           "fields": "",
           "values": false
         },
-        "textMode": "name"
+        "textMode": "value"
       },
       "targets": [
         {
@@ -240,401 +494,16 @@
             "uid": "victoriametrics"
           },
           "editorMode": "code",
-          "expr": "wcrs_monitor_deployment_active == 1",
+          "expr": "max(wcrs_monitor_prediction_baseline_available and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1) and on(deployment_id, model_version) (wcrs_monitor_window_ready == 1) and on() (max(up{job=\"wcrs-monitor\"}) == 1) and on() (max(wcrs_monitor_evaluation_status) == 1) and on() ((time() - max(wcrs_monitor_last_success_timestamp_seconds)) <= (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30))) or on() vector(-1)",
           "instant": true,
-          "legendFormat": "version {{model_version}} | deployment {{deployment_id}}",
+          "legendFormat": "",
           "range": false,
           "refId": "A"
         }
       ],
-      "title": "Active Model Deployment",
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "noValue": "No deployment data"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 6,
-        "w": 12,
-        "x": 0,
-        "y": 4
-      },
-      "id": 5,
-      "options": {
-        "colorMode": "none",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "orientation": "horizontal",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "name"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_window_state == 1",
-          "instant": true,
-          "legendFormat": "{{state}} | deployment {{deployment_id}} | version {{model_version}}",
-          "range": false,
-          "refId": "A"
-        }
-      ],
-      "title": "Deployment Window State (empty / collecting / ready)",
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "noValue": "0",
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 6,
-        "w": 12,
-        "x": 12,
-        "y": 4
-      },
-      "id": 6,
-      "options": {
-        "displayMode": "gradient",
-        "minVizHeight": 10,
-        "minVizWidth": 0,
-        "orientation": "horizontal",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "showUnfilled": true,
-        "valueMode": "color"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_window_observations",
-          "instant": true,
-          "legendFormat": "{{deployment_id}} ({{model_version}})",
-          "range": false,
-          "refId": "A"
-        }
-      ],
-      "title": "Window Observations per Deployment",
-      "type": "bargauge"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 10
-      },
-      "id": 7,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_window_observations",
-          "legendFormat": "{{deployment_id}} ({{model_version}})",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Window Observations Over Time",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "max": 1,
-          "min": 0,
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 10
-      },
-      "id": 8,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_window_ready",
-          "legendFormat": "{{deployment_id}} ({{model_version}})",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Window Readiness Over Time (0 = unready, 1 = ready)",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "max": 1,
-          "min": 0,
-          "noValue": "Not ready or suppressed",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "yellow",
-                "value": 0.2
-              },
-              {
-                "color": "red",
-                "value": 0.4
-              }
-            ]
-          },
-          "unit": "percentunit"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 0,
-        "y": 18
-      },
-      "id": 13,
-      "options": {
-        "colorMode": "background",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "value_and_name"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_drifted_features_share",
-          "instant": true,
-          "legendFormat": "{{deployment_id}} ({{model_version}} | {{dataset_version}})",
-          "range": false,
-          "refId": "A"
-        }
-      ],
-      "title": "Drifted Feature Share (PSI >= 0.10)",
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 6,
-        "y": 18
-      },
-      "id": 14,
-      "options": {
-        "colorMode": "none",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "orientation": "horizontal",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "value_and_name"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_psi_warning_threshold",
-          "instant": true,
-          "legendFormat": "warning",
-          "range": false,
-          "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_psi_high_threshold",
-          "instant": true,
-          "legendFormat": "high",
-          "range": false,
-          "refId": "B"
-        }
-      ],
-      "title": "PSI Thresholds (Warn / High)",
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "max": 1,
-          "min": 0,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "yellow",
-                "value": 0.2
-              },
-              {
-                "color": "red",
-                "value": 0.4
-              }
-            ]
-          },
-          "unit": "percentunit"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 12,
-        "x": 12,
-        "y": 18
-      },
-      "id": 15,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_drifted_features_share",
-          "legendFormat": "{{deployment_id}} ({{model_version}} | {{dataset_version}})",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Drifted Feature Share Over Time",
-      "type": "timeseries"
+      "title": "Prediction baseline",
+      "type": "stat",
+      "description": "Availability of the offline high-risk prediction baseline for a ready window. The baseline uses the dataset paired with the active model version."
     },
     {
       "datasource": {
@@ -661,15 +530,130 @@
               }
             ]
           },
-          "unit": "short"
+          "unit": "short",
+          "custom": {
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false
+          }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "requested_amount"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Requested amount"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "employees"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Employees"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "annual_revenue"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Annual revenue"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "revenue_per_employee"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Revenue per employee"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "requested_to_revenue"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Requested amount / revenue"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Warning threshold"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    5,
+                    5
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "High threshold"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    5,
+                    5
+                  ]
+                }
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
-        "h": 8,
-        "w": 8,
+        "h": 9,
+        "w": 13,
         "x": 0,
-        "y": 22
+        "y": 11
       },
       "id": 10,
       "options": {
@@ -690,756 +674,65 @@
             "uid": "victoriametrics"
           },
           "editorMode": "code",
-          "expr": "wcrs_monitor_feature_psi{feature=\"requested_amount\"}",
-          "legendFormat": "{{deployment_id}} ({{model_version}} | {{dataset_version}})",
+          "expr": "max by (feature) (wcrs_monitor_feature_psi and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1) and on(deployment_id, model_version) (wcrs_monitor_window_ready == 1) and on() (max(up{job=\"wcrs-monitor\"}) == 1) and on() (max(wcrs_monitor_evaluation_status) == 1) and on() ((time() - max(wcrs_monitor_last_success_timestamp_seconds)) <= (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)))",
+          "instant": false,
+          "legendFormat": "{{feature}}",
           "range": true,
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "editorMode": "code",
+          "expr": "max(wcrs_monitor_psi_warning_threshold) and on() count(max by (feature) (wcrs_monitor_feature_psi and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1) and on(deployment_id, model_version) (wcrs_monitor_window_ready == 1) and on() (max(up{job=\"wcrs-monitor\"}) == 1) and on() (max(wcrs_monitor_evaluation_status) == 1) and on() ((time() - max(wcrs_monitor_last_success_timestamp_seconds)) <= (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30))))",
+          "instant": false,
+          "legendFormat": "Warning threshold",
+          "range": true,
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "editorMode": "code",
+          "expr": "max(wcrs_monitor_psi_high_threshold) and on() count(max by (feature) (wcrs_monitor_feature_psi and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1) and on(deployment_id, model_version) (wcrs_monitor_window_ready == 1) and on() (max(up{job=\"wcrs-monitor\"}) == 1) and on() (max(wcrs_monitor_evaluation_status) == 1) and on() ((time() - max(wcrs_monitor_last_success_timestamp_seconds)) <= (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30))))",
+          "instant": false,
+          "legendFormat": "High threshold",
+          "range": true,
+          "refId": "C"
         }
       ],
-      "title": "Requested Amount PSI",
-      "type": "timeseries"
+      "title": "Input drift by feature (PSI)",
+      "type": "timeseries",
+      "description": "Population Stability Index against the Reference dataset. Higher values indicate a larger distribution shift."
     },
     {
       "datasource": {
         "type": "prometheus",
         "uid": "victoriametrics"
       },
+      "description": "Live share and reference baseline for the active model. Model predictions are independent of repayment outcomes.",
       "fieldConfig": {
         "defaults": {
           "max": 1,
           "min": 0,
-          "unit": "short"
+          "unit": "percentunit",
+          "decimals": 1,
+          "custom": {
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false
+          }
         },
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 8,
-        "y": 22
-      },
-      "id": 11,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_feature_ks_statistic{feature=\"requested_amount\"}",
-          "legendFormat": "{{deployment_id}} ({{model_version}} | {{dataset_version}})",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Requested Amount KS Statistic",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "max": 1,
-          "min": 0,
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 22
-      },
-      "id": 12,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_feature_ks_pvalue{feature=\"requested_amount\"}",
-          "legendFormat": "{{deployment_id}} ({{model_version}} | {{dataset_version}})",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Requested Amount KS p-value",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "min": 0,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "yellow",
-                "value": 0.1
-              },
-              {
-                "color": "red",
-                "value": 0.25
-              }
-            ]
-          },
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 0,
-        "y": 30
-      },
-      "id": 16,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_feature_psi{feature=\"employees\"}",
-          "legendFormat": "{{deployment_id}} ({{model_version}} | {{dataset_version}})",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Employees PSI",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "max": 1,
-          "min": 0,
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 8,
-        "y": 30
-      },
-      "id": 17,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_feature_ks_statistic{feature=\"employees\"}",
-          "legendFormat": "{{deployment_id}} ({{model_version}} | {{dataset_version}})",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Employees KS Statistic",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "max": 1,
-          "min": 0,
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 30
-      },
-      "id": 18,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_feature_ks_pvalue{feature=\"employees\"}",
-          "legendFormat": "{{deployment_id}} ({{model_version}} | {{dataset_version}})",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Employees KS p-value",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "min": 0,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "yellow",
-                "value": 0.1
-              },
-              {
-                "color": "red",
-                "value": 0.25
-              }
-            ]
-          },
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 0,
-        "y": 38
-      },
-      "id": 19,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_feature_psi{feature=\"annual_revenue\"}",
-          "legendFormat": "{{deployment_id}} ({{model_version}} | {{dataset_version}})",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Annual Revenue PSI",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "max": 1,
-          "min": 0,
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 8,
-        "y": 38
-      },
-      "id": 20,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_feature_ks_statistic{feature=\"annual_revenue\"}",
-          "legendFormat": "{{deployment_id}} ({{model_version}} | {{dataset_version}})",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Annual Revenue KS Statistic",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "max": 1,
-          "min": 0,
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 38
-      },
-      "id": 21,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_feature_ks_pvalue{feature=\"annual_revenue\"}",
-          "legendFormat": "{{deployment_id}} ({{model_version}} | {{dataset_version}})",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Annual Revenue KS p-value",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "min": 0,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "yellow",
-                "value": 0.1
-              },
-              {
-                "color": "red",
-                "value": 0.25
-              }
-            ]
-          },
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 0,
-        "y": 46
-      },
-      "id": 22,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_feature_psi{feature=\"revenue_per_employee\"}",
-          "legendFormat": "{{deployment_id}} ({{model_version}} | {{dataset_version}})",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Revenue per Employee PSI",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "max": 1,
-          "min": 0,
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 8,
-        "y": 46
-      },
-      "id": 23,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_feature_ks_statistic{feature=\"revenue_per_employee\"}",
-          "legendFormat": "{{deployment_id}} ({{model_version}} | {{dataset_version}})",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Revenue per Employee KS Statistic",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "max": 1,
-          "min": 0,
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 46
-      },
-      "id": 24,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_feature_ks_pvalue{feature=\"revenue_per_employee\"}",
-          "legendFormat": "{{deployment_id}} ({{model_version}} | {{dataset_version}})",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Revenue per Employee KS p-value",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "min": 0,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "yellow",
-                "value": 0.1
-              },
-              {
-                "color": "red",
-                "value": 0.25
-              }
-            ]
-          },
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 0,
-        "y": 54
-      },
-      "id": 25,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_feature_psi{feature=\"requested_to_revenue\"}",
-          "legendFormat": "{{deployment_id}} ({{model_version}} | {{dataset_version}})",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Requested to Revenue PSI",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "max": 1,
-          "min": 0,
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 8,
-        "y": 54
-      },
-      "id": 26,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_feature_ks_statistic{feature=\"requested_to_revenue\"}",
-          "legendFormat": "{{deployment_id}} ({{model_version}} | {{dataset_version}})",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Requested to Revenue KS Statistic",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "max": 1,
-          "min": 0,
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 54
-      },
-      "id": 27,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "victoriametrics"
-          },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_feature_ks_pvalue{feature=\"requested_to_revenue\"}",
-          "legendFormat": "{{deployment_id}} ({{model_version}} | {{dataset_version}})",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Requested to Revenue KS p-value",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "description": "Live high-risk model prediction share compared with offline model baseline share on the reference dataset. These are model predictions, independent of repayment outcomes. Missing baseline series indicates an unavailable baseline (distinct from a measured 0%).",
-      "fieldConfig": {
-        "defaults": {
-          "max": 1,
-          "min": 0,
-          "unit": "percentunit"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 0,
-        "y": 62
+        "h": 9,
+        "w": 11,
+        "x": 13,
+        "y": 11
       },
       "id": 28,
       "options": {
@@ -1460,8 +753,9 @@
             "uid": "victoriametrics"
           },
           "editorMode": "code",
-          "expr": "wcrs_monitor_prediction_high_risk_live_share",
-          "legendFormat": "Live high-risk prediction share | {{deployment_id}} ({{model_version}} | {{dataset_version}})",
+          "expr": "max(wcrs_monitor_prediction_high_risk_live_share and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1) and on(deployment_id, model_version) (wcrs_monitor_window_ready == 1) and on() (max(up{job=\"wcrs-monitor\"}) == 1) and on() (max(wcrs_monitor_evaluation_status) == 1) and on() ((time() - max(wcrs_monitor_last_success_timestamp_seconds)) <= (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)))",
+          "instant": false,
+          "legendFormat": "Live",
           "range": true,
           "refId": "A"
         },
@@ -1471,13 +765,14 @@
             "uid": "victoriametrics"
           },
           "editorMode": "code",
-          "expr": "wcrs_monitor_prediction_high_risk_baseline_share",
-          "legendFormat": "Baseline high-risk prediction share | {{deployment_id}} ({{model_version}} | {{dataset_version}})",
+          "expr": "max(wcrs_monitor_prediction_high_risk_baseline_share and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1) and on(deployment_id, model_version) (wcrs_monitor_window_ready == 1) and on() (max(up{job=\"wcrs-monitor\"}) == 1) and on() (max(wcrs_monitor_evaluation_status) == 1) and on() ((time() - max(wcrs_monitor_last_success_timestamp_seconds)) <= (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)))",
+          "instant": false,
+          "legendFormat": "Reference baseline",
           "range": true,
           "refId": "B"
         }
       ],
-      "title": "Model Prediction High-Risk Share (Live vs Baseline — Independent of Repayment Outcomes)",
+      "title": "High-risk model prediction share",
       "type": "timeseries"
     },
     {
@@ -1485,18 +780,88 @@
         "type": "prometheus",
         "uid": "victoriametrics"
       },
-      "description": "Signed percentage-point change in live high-risk model prediction share compared with the offline model baseline (independent of repayment outcomes). Omitted when baseline is unavailable.",
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "none",
+          "decimals": 0,
+          "min": 0,
+          "custom": {
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false
+          }
         },
         "overrides": []
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 8,
-        "y": 62
+        "w": 12,
+        "x": 0,
+        "y": 20
+      },
+      "id": 7,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "editorMode": "code",
+          "expr": "max(wcrs_monitor_window_observations and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1) and on() (max(up{job=\"wcrs-monitor\"}) == 1))",
+          "instant": false,
+          "legendFormat": "Observed",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "editorMode": "code",
+          "expr": "max(wcrs_monitor_min_samples) and on() (max(up{job=\"wcrs-monitor\"}) == 1)",
+          "instant": false,
+          "legendFormat": "Required minimum",
+          "range": true,
+          "refId": "B"
+        }
+      ],
+      "title": "Window observations over time",
+      "type": "timeseries",
+      "description": "Successful predictions available to the active deployment compared with the configured floor for evaluating drift."
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "description": "Live minus baseline in percentage points. A gap means the prediction comparison was unavailable or the monitor snapshot was not ready and fresh.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: pp",
+          "decimals": 1,
+          "custom": {
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 20
       },
       "id": 29,
       "options": {
@@ -1517,134 +882,410 @@
             "uid": "victoriametrics"
           },
           "editorMode": "code",
-          "expr": "wcrs_monitor_prediction_high_risk_share_change_pp",
-          "legendFormat": "Change (pp) | {{deployment_id}} ({{model_version}} | {{dataset_version}})",
+          "expr": "max(wcrs_monitor_prediction_high_risk_share_change_pp and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1) and on(deployment_id, model_version) (wcrs_monitor_window_ready == 1) and on() (max(up{job=\"wcrs-monitor\"}) == 1) and on() (max(wcrs_monitor_evaluation_status) == 1) and on() ((time() - max(wcrs_monitor_last_success_timestamp_seconds)) <= (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)))",
+          "instant": false,
+          "legendFormat": "Change vs. baseline",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Model Prediction High-Risk Share Change (pp vs Baseline)",
+      "title": "High-risk share change (pp)",
       "type": "timeseries"
     },
     {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "victoriametrics"
-      },
-      "description": "Distinguishes an available offline model baseline (1, including a measured 0% baseline) from an unavailable baseline (0) for ready model prediction windows.",
-      "fieldConfig": {
-        "defaults": {
-          "mappings": [
-            {
-              "options": {
-                "0": {
-                  "color": "orange",
-                  "index": 1,
-                  "text": "Unavailable"
-                },
-                "1": {
-                  "color": "green",
-                  "index": 0,
-                  "text": "Available"
-                }
-              },
-              "type": "value"
-            }
-          ],
-          "noValue": "No ready window",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "orange",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 62
-      },
-      "id": 30,
-      "options": {
-        "colorMode": "background",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "orientation": "horizontal",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "value_and_name"
-      },
-      "targets": [
+      "id": 32,
+      "title": "Drift diagnostics",
+      "type": "row",
+      "collapsed": true,
+      "panels": [
         {
           "datasource": {
             "type": "prometheus",
             "uid": "victoriametrics"
           },
-          "editorMode": "code",
-          "expr": "wcrs_monitor_prediction_baseline_available",
-          "instant": true,
-          "legendFormat": "{{deployment_id}} ({{model_version}} | {{dataset_version}})",
-          "range": false,
-          "refId": "A"
-        }
-      ],
-      "title": "Model Prediction Baseline Availability (Available vs Unavailable)",
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "victoriametrics-logs-datasource",
-        "uid": "victorialogs"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 24,
-        "x": 0,
-        "y": 70
-      },
-      "id": 9,
-      "options": {
-        "dedupStrategy": "none",
-        "enableLogDetails": true,
-        "prettifyLogMessage": false,
-        "showCommonLabels": false,
-        "showLabels": false,
-        "showTime": true,
-        "sortOrder": "Descending",
-        "wrapLogMessage": true
-      },
-      "targets": [
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "No active deployment"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 15,
+            "x": 0,
+            "y": 29
+          },
+          "id": 4,
+          "options": {
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "auto",
+            "orientation": "auto",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "name"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "victoriametrics"
+              },
+              "editorMode": "code",
+              "expr": "wcrs_monitor_deployment_active == 1",
+              "instant": true,
+              "legendFormat": "version {{model_version}} | deployment {{deployment_id}}",
+              "range": false,
+              "refId": "A"
+            }
+          ],
+          "title": "Active model and deployment",
+          "type": "stat",
+          "description": "Identifiers for the model version and deployment in the latest monitor snapshot."
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 9,
+            "x": 15,
+            "y": 29
+          },
+          "id": 14,
+          "options": {
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "auto",
+            "orientation": "horizontal",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name"
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "victoriametrics"
+              },
+              "editorMode": "code",
+              "expr": "wcrs_monitor_psi_warning_threshold",
+              "instant": true,
+              "legendFormat": "warning",
+              "range": false,
+              "refId": "A"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "victoriametrics"
+              },
+              "editorMode": "code",
+              "expr": "wcrs_monitor_psi_high_threshold",
+              "instant": true,
+              "legendFormat": "high",
+              "range": false,
+              "refId": "B"
+            }
+          ],
+          "title": "Configured PSI thresholds",
+          "type": "stat",
+          "description": "Warning and high PSI thresholds reported by the monitor."
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "max": 1,
+              "min": 0,
+              "unit": "short",
+              "custom": {
+                "lineInterpolation": "stepAfter",
+                "spanNulls": false
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "requested_amount"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Requested amount"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "employees"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Employees"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "annual_revenue"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Annual revenue"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "revenue_per_employee"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Revenue per employee"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "requested_to_revenue"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Requested amount / revenue"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 33
+          },
+          "id": 11,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "victoriametrics"
+              },
+              "editorMode": "code",
+              "expr": "max by (feature) (wcrs_monitor_feature_ks_statistic and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1) and on(deployment_id, model_version) (wcrs_monitor_window_ready == 1) and on() (max(up{job=\"wcrs-monitor\"}) == 1) and on() (max(wcrs_monitor_evaluation_status) == 1) and on() ((time() - max(wcrs_monitor_last_success_timestamp_seconds)) <= (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)))",
+              "instant": false,
+              "legendFormat": "{{feature}}",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "KS statistic by feature",
+          "type": "timeseries",
+          "description": "Maximum distance between the Reference dataset and live distributions. Values range from zero to one."
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "max": 1,
+              "min": 0,
+              "unit": "short",
+              "custom": {
+                "lineInterpolation": "stepAfter",
+                "spanNulls": false
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "requested_amount"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Requested amount"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "employees"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Employees"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "annual_revenue"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Annual revenue"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "revenue_per_employee"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Revenue per employee"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "requested_to_revenue"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Requested amount / revenue"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 33
+          },
+          "id": 12,
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "victoriametrics"
+              },
+              "editorMode": "code",
+              "expr": "max by (feature) (wcrs_monitor_feature_ks_pvalue and on(deployment_id, model_version) (wcrs_monitor_deployment_active == 1) and on(deployment_id, model_version) (wcrs_monitor_window_ready == 1) and on() (max(up{job=\"wcrs-monitor\"}) == 1) and on() (max(wcrs_monitor_evaluation_status) == 1) and on() ((time() - max(wcrs_monitor_last_success_timestamp_seconds)) <= (2 * max(wcrs_monitor_evaluation_interval_seconds) + 30)))",
+              "instant": false,
+              "legendFormat": "{{feature}}",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "KS p-value by feature",
+          "type": "timeseries",
+          "description": "Evidence for a distribution difference. Read alongside the KS statistic and PSI because the p-value depends on sample size."
+        },
         {
           "datasource": {
             "type": "victoriametrics-logs-datasource",
             "uid": "victorialogs"
           },
-          "editorMode": "code",
-          "expr": "service:wcrs-monitor",
-          "queryType": "range",
-          "refId": "A"
+          "gridPos": {
+            "h": 8,
+            "w": 24,
+            "x": 0,
+            "y": 41
+          },
+          "id": 9,
+          "options": {
+            "dedupStrategy": "none",
+            "enableLogDetails": true,
+            "prettifyLogMessage": false,
+            "showCommonLabels": false,
+            "showLabels": false,
+            "showTime": true,
+            "sortOrder": "Descending",
+            "wrapLogMessage": true
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "victoriametrics-logs-datasource",
+                "uid": "victorialogs"
+              },
+              "editorMode": "code",
+              "expr": "service:wcrs-monitor",
+              "queryType": "range",
+              "refId": "A"
+            }
+          ],
+          "title": "Drift monitor logs",
+          "type": "logs",
+          "description": "Monitor lifecycle and evaluation messages from VictoriaLogs for the selected time range."
         }
       ],
-      "title": "Drift Monitor Logs",
-      "type": "logs"
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 28
+      }
     }
   ],
-  "refresh": "10s",
+  "refresh": "30s",
   "schemaVersion": 39,
   "tags": [
     "wcrs",
@@ -1661,6 +1302,6 @@
   "timezone": "utc",
   "title": "WCRS Drift Overview",
   "uid": "wcrs-drift-overview",
-  "version": 1,
+  "version": 2,
   "weekStart": ""
 }
