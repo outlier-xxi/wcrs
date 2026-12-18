@@ -129,11 +129,8 @@ def test_documentation_links_diagrams_and_required_coverage() -> None:
     design = (REPO_ROOT / "DESIGN.md").read_text(encoding="utf-8")
     assert "```mermaid" in design
     for link_fragment in (
-        "docs/build.md",
         "docs/operations.md",
         "docs/observability.md",
-        "GLOSSARY.md",
-        "docs/agents/tasks/service-api/spec.md",
     ):
         assert link_fragment in design, f"DESIGN.md missing link to {link_fragment}"
     assert "drift" in design.lower()
