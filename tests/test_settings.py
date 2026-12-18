@@ -104,6 +104,7 @@ def test_monitor_settings_defaults_and_credential_redaction(
     assert settings.monitor_interval_seconds == 900.0
     assert settings.monitor_window_hours == 24.0
     assert settings.monitor_min_samples == 200
+    assert str(settings.monitor_profiles_dir) == "profiles"
     assert settings.database_url.username == "wcrs_monitor"
     assert "monitor-secret-value" not in repr(settings)
     assert "monitor-secret-value" not in str(settings)
@@ -119,6 +120,7 @@ def test_monitor_settings_accepts_overrides(
     monkeypatch.setenv("MONITOR_MIN_SAMPLES", "50")
     monkeypatch.setenv("MONITOR_HOST", "0.0.0.0")
     monkeypatch.setenv("MONITOR_PORT", "9001")
+    monkeypatch.setenv("MONITOR_PROFILES_DIR", "/profiles")
     monkeypatch.setenv("SERVICE_NAME", "wcrs-monitor-dev")
 
     settings = MonitorSettings(_env_file=None)
@@ -128,6 +130,7 @@ def test_monitor_settings_accepts_overrides(
     assert settings.monitor_min_samples == 50
     assert settings.monitor_host == "0.0.0.0"
     assert settings.monitor_port == 9001
+    assert str(settings.monitor_profiles_dir) == "/profiles"
     assert settings.service_name == "wcrs-monitor-dev"
 
 

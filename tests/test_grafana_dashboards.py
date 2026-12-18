@@ -227,6 +227,10 @@ def test_drift_overview_dashboard_covers_readiness_states_and_monitor_health() -
     assert "wcrs_monitor_window_observations" in joined
     assert "wcrs_monitor_window_ready" in joined
     assert "wcrs_monitor_window_state" in joined
+    assert "wcrs_monitor_feature_psi" in joined
+    assert "wcrs_monitor_feature_ks_statistic" in joined
+    assert "wcrs_monitor_feature_ks_pvalue" in joined
+    assert "requested_amount" in joined
 
     vl_targets = [
         (panel, target)

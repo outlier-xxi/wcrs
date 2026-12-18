@@ -40,7 +40,9 @@ flowchart LR
   sample minimum (`wcrs_monitor_min_samples`), active deployment indicator
   (`wcrs_monitor_deployment_active`), per-deployment observation counts
   (`wcrs_monitor_window_observations`), readiness (`wcrs_monitor_window_ready`),
-  and window state (`empty`, `collecting`, `ready` via `wcrs_monitor_window_state`).
+  window state (`empty`, `collecting`, `ready` via `wcrs_monitor_window_state`),
+  and ready-window `requested_amount` drift (`wcrs_monitor_feature_psi`,
+  `wcrs_monitor_feature_ks_statistic`, `wcrs_monitor_feature_ks_pvalue`).
 
 ## Initial alert conditions
 

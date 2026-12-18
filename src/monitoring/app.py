@@ -13,14 +13,17 @@ from sqlalchemy.exc import SQLAlchemyError
 from src.common.log import configure_logging, logger
 from src.common.settings import MonitorSettings
 from src.db.engine import create_db_engine
+from src.monitoring.drift import evaluate_window_drift
 from src.monitoring.metrics import CONTENT_TYPE_LATEST, MonitorMetrics
+from src.monitoring.profiles import ProfileError, ProfileStore
 from src.monitoring.readiness import evaluate_window_readiness
 
 
 async def evaluate_once(app: FastAPI) -> bool:
-    """Run one read-only PostgreSQL readiness query and update cached metrics."""
+    """Run one read-only PostgreSQL readiness and drift evaluation cycle."""
     settings: MonitorSettings = app.state.settings
     metrics: MonitorMetrics = app.state.metrics
+    profile_store: ProfileStore = app.state.profile_store
     started = time.monotonic()
 
     try:
@@ -30,7 +33,19 @@ async def evaluate_once(app: FastAPI) -> bool:
                 window=timedelta(hours=settings.monitor_window_hours),
                 min_samples=settings.monitor_min_samples,
             )
-    except (SQLAlchemyError, OSError, TimeoutError, ValueError, RuntimeError) as exc:
+            drift_snapshot = await evaluate_window_drift(
+                conn,
+                snapshot=snapshot,
+                profile_store=profile_store,
+            )
+    except (
+        SQLAlchemyError,
+        ProfileError,
+        OSError,
+        TimeoutError,
+        ValueError,
+        RuntimeError,
+    ) as exc:
         elapsed = max(0.0, time.monotonic() - started)
         metrics.record_failure(duration_seconds=elapsed)
         app.state.evaluation_ok = False
@@ -46,6 +61,7 @@ async def evaluate_once(app: FastAPI) -> bool:
         snapshot,
         succeeded_at=time.time(),
         duration_seconds=elapsed,
+        feature_metrics=drift_snapshot.feature_metrics,
     )
     app.state.evaluation_ok = True
     active_ids = [str(d.deployment_id) for d in snapshot.deployments if d.is_active]
@@ -53,6 +69,7 @@ async def evaluate_once(app: FastAPI) -> bool:
         "monitor_evaluation_succeeded",
         deployments=len(snapshot.deployments),
         ready_deployments=sum(1 for d in snapshot.deployments if d.is_ready),
+        feature_metrics=len(drift_snapshot.feature_metrics),
         active_deployment_id=active_ids[0] if active_ids else None,
         duration_ms=round(elapsed * 1000, 3),
     )
@@ -124,6 +141,7 @@ def create_monitor_app(settings: MonitorSettings | None = None) -> FastAPI:
     )
     app.state.settings = resolved_settings
     app.state.metrics = MonitorMetrics()
+    app.state.profile_store = ProfileStore(resolved_settings.monitor_profiles_dir)
     app.state.evaluation_ok = False
 
     @app.get("/health/live")

@@ -31,6 +31,7 @@ class DeploymentReadiness:
     state: ReadinessState
     is_ready: bool
     is_active: bool
+    training_dataset_version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,7 @@ async def evaluate_window_readiness(
         sa.select(
             deployments.c.uuid.label("deployment_id"),
             versions.c.version.label("model_version"),
+            versions.c.training_dataset_version.label("training_dataset_version"),
             sa.func.count(sa.distinct(results.c.scoring_submission_id)).label(
                 "observation_count"
             ),
@@ -104,6 +106,7 @@ async def evaluate_window_readiness(
             deployments.c.uuid,
             deployments.c.deployed_at,
             versions.c.version,
+            versions.c.training_dataset_version,
         )
         .order_by(deployments.c.deployed_at.desc(), deployments.c.id.desc())
     )
@@ -125,6 +128,7 @@ async def evaluate_window_readiness(
                 state=state,
                 is_ready=state == ReadinessState.READY,
                 is_active=deployment_id == active_deployment_uuid,
+                training_dataset_version=row["training_dataset_version"],
             )
         )
         seen_deployments.add(deployment_id)
@@ -141,6 +145,7 @@ async def evaluate_window_readiness(
                 state=ReadinessState.EMPTY,
                 is_ready=False,
                 is_active=True,
+                training_dataset_version=active_record.version.training_dataset_version,
             ),
         )
 
